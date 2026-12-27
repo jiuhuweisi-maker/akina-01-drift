@@ -91,7 +91,14 @@ canvas{display:block}
 .touch-right .boost{border-color:#77deff;color:#85defa}
 #touch button.pressed{background:#ff8e6f;color:#08111c}
 
+.gimmick-hud{display:flex;align-items:center;gap:7px;margin-top:10px;width:210px;font-size:10px;letter-spacing:.12em;font-weight:800;color:#d6edf8}
+.gimmick-hud .gimmick-bar{flex:1;height:5px;background:#7292a444;overflow:hidden}
+.gimmick-hud .gimmick-bar i{display:block;height:100%;background:linear-gradient(90deg,#5ee4ff,#b8f5ff);transition:width .08s linear}
+.gimmick-hud.warn .gimmick-bar i{background:linear-gradient(90deg,#ff8c42,#ff3b52)}
+.gimmick-hud.hot .gimmick-bar i{background:linear-gradient(90deg,#ffd166,#ff5b4f)}
+.gimmick-hud em{font-style:normal;min-width:34px;text-align:right;color:#9de8ff}
 @media(max-width:750px){
+  .gimmick-hud{width:162px;font-size:9px;margin-top:6px}
   .perf-hud{top:46px;font-size:9px;padding:3px 7px}
   .menu-shell{padding:14px 14px calc(14px + env(safe-area-inset-bottom,0px))}
   .menu-body{flex-direction:column;align-items:stretch;justify-content:flex-end;gap:8px}

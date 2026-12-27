@@ -190,6 +190,10 @@ let lastDriftEndTime = -10;
 let transitionCooldown = 0;
 let playerRank = 1;
 let blindAttack = false;
+let gimmickEnabled = true;
+let gimmickVal = 100; // AE86杯水 / Maybach睡眠 / Model3电量 / 其他涡轮温度(0~100)
+let gimmickCooldown = 0;
+let turboVentTimer = 0;
 
 // 相机偏好 & 减弱震动持久化
 const CAM_MODES = ['far', 'near', 'hood'];
@@ -383,6 +387,9 @@ function reset() {
   transitionCooldown = 0;
   playerRank = 1;
   blindAttack = false;
+  gimmickVal = getCarSpec(selectedCarId).isEv || selectedCarId === 'ae86' || selectedCarId === 'maybach' ? 100 : 28;
+  gimmickCooldown = 0;
+  turboVentTimer = 0;
   playerCar.setHeadlightsOn(true, false);
   const lb = $('lightBtn');
   if (lb) { lb.textContent = 'LIGHT'; lb.classList.add('active'); }
@@ -565,7 +572,55 @@ function updatePhysics(dt, isSlowMo = false) {
 
   steering = THREE.MathUtils.damp(steering, input, input !== 0 ? 8.5 : 10.5, dt);
 
-  const maxSpdEff = ph.maxSpeed * (blindAttack ? 1.1 : 1.0);
+  // 车型专属平衡机制（可选开关，不强制劝退新手）
+  let gimmickSpdMul = 1.0;
+  let gimmickDriftMul = 1.0;
+  gimmickCooldown = Math.max(0, gimmickCooldown - dt);
+  if (gimmickEnabled && !isSlowMo) {
+    const latG = Math.abs(lateral) / 6.5;
+    if (selectedCarId === 'ae86') {
+      // 杯水（豆腐水）：猛甩/急刹晃洒
+      const spill = (latG > 1.25 ? (latG - 1.25) * 14 : 0) + (brake ? 11 : 0);
+      gimmickVal = THREE.MathUtils.clamp(gimmickVal - spill * dt, 0, 100);
+      if (gimmickVal <= 0.1 && gimmickCooldown <= 0) {
+        combo *= 0.85;
+        gimmickVal = 35;
+        gimmickCooldown = 2.8;
+        notify('TOFU SPILLED  //  水洒了 -15% 连击', true);
+      }
+    } else if (selectedCarId === 'maybach') {
+      // 后座老板睡眠值
+      const wake = (latG > 1.05 ? (latG - 1.05) * 18 : 0) + (brake ? 13 : 0);
+      const calm = latG < 0.85 && !brake ? 3.5 : 0;
+      gimmickVal = THREE.MathUtils.clamp(gimmickVal + (calm - wake) * dt, 0, 100);
+      if (gimmickVal < 15 && gimmickCooldown <= 0) {
+        gimmickCooldown = 3.2;
+        notify('VIP AWAKE  //  老板皱眉了', true);
+      }
+    } else if (selectedCarId === 'model3') {
+      // 电量与动能回收
+      const drain = (boost ? 14 : 0) + (gas ? (speed / 220) * 3.8 : 0);
+      const regen = (!gas || brake || isDrifting) ? (brake ? 13 : isDrifting ? 10 : 5.2) : 0;
+      gimmickVal = THREE.MathUtils.clamp(gimmickVal + (regen - drain) * dt, 0, 100);
+      if (gimmickVal < 12) gimmickSpdMul = 0.84;
+    } else {
+      // 其他性能车：涡轮温度/过热倍率
+      turboVentTimer = Math.max(0, turboVentTimer - dt);
+      const heat = (boost ? 22 : 0) + (isDrifting ? 13 : 0) + (gas && speed > 110 ? 5.5 : 0);
+      const cool = (boost ? 0 : 9) + (turboVentTimer > 0 ? 28 : 0);
+      gimmickVal = THREE.MathUtils.clamp(gimmickVal + (heat - cool) * dt, 0, 100);
+      if (gimmickVal >= 98 && turboVentTimer <= 0) {
+        turboVentTimer = 1.6;
+        audio.triggerBov(0.85);
+        notify('TURBO OVERHEAT  //  泄压降温', true);
+      }
+      if (gimmickVal >= 62 && gimmickVal <= 92 && turboVentTimer <= 0) {
+        gimmickDriftMul = 1.25;
+      }
+    }
+  }
+
+  const maxSpdEff = ph.maxSpeed * (blindAttack ? 1.1 : 1.0) * gimmickSpdMul;
   const accel = gas ? ph.accel : 1.6;
   const boostAccel = boost ? ph.boostAccel : 0;
   speed += (accel + boostAccel - (speed * 0.088 + speed * speed * 0.00033) - (brake ? 50 : 0) - (handbrake ? 11.5 : 0)) * dt;
@@ -628,6 +683,9 @@ function updatePhysics(dt, isSlowMo = false) {
       effects.spark(sparkOrigin, sparkVel, 14, 1.35);
       audio.playImpact(Math.min(1.15, impactSpeed / 7.5));
       notify('GUARDRAIL  //  撞击减速', true);
+      if (gimmickEnabled && (selectedCarId === 'ae86' || selectedCarId === 'maybach')) {
+        gimmickVal = Math.max(0, gimmickVal - 22);
+      }
       bankCombo();
     } else {
       isScraping = !isSlowMo;
@@ -666,7 +724,7 @@ function updatePhysics(dt, isSlowMo = false) {
   if (!isSlowMo) boostEnergy = THREE.MathUtils.clamp(boostEnergy + (boost ? -0.19 : recharge) * dt, 0, 1);
 
   if (drifting) {
-    const bonusMul = (isGutter ? 2.15 : isScraping ? 1.35 : 1.0) * (blindAttack ? 1.4 : 1.0);
+    const bonusMul = (isGutter ? 2.15 : isScraping ? 1.35 : 1.0) * (blindAttack ? 1.4 : 1.0) * gimmickDriftMul;
     multiplier = Math.min(6, multiplier + dt * (isGutter ? 0.72 : 0.34) * (blindAttack ? 1.4 : 1.0));
     combo += dt * (18 + angle * 5.1) * bonusMul * multiplier;
     comboHold = 1.9;
@@ -815,6 +873,19 @@ function updateHUD(angle = 0, gear = 1, drifting = false) {
     else if (isBoosting) { condEl.textContent = 'BOOST ACTIVE'; condEl.className = 'cond-boost'; }
     else if (isScraping) { condEl.textContent = 'WALL SCRAPE'; condEl.className = 'cond-scrape'; }
     else { condEl.textContent = selectedMapId === 'shibuya' ? 'NEON ASPHALT' : 'WET ASPHALT'; condEl.className = ''; }
+  }
+
+  const gh = $('gimmickHud');
+  if (gh) {
+    gh.classList.toggle('hidden', !gimmickEnabled);
+    if (gimmickEnabled) {
+      const label = selectedCarId === 'ae86' ? 'TOFU WATER' : selectedCarId === 'maybach' ? 'VIP SLEEP' : selectedCarId === 'model3' ? (isDrifting || !pressed('KeyW', 'ArrowUp', 'gas') ? 'REGEN' : 'BATTERY') : 'TURBO TEMP';
+      $('gimmickLabel').textContent = label;
+      $('gimmickFill').style.width = `${Math.round(gimmickVal)}%`;
+      $('gimmickVal').textContent = selectedCarId === 'ae86' || selectedCarId === 'maybach' || selectedCarId === 'model3' ? `${Math.round(gimmickVal)}%` : `${Math.round(60 + gimmickVal * 0.7)}°`;
+      gh.classList.toggle('warn', (selectedCarId === 'ae86' || selectedCarId === 'maybach' || selectedCarId === 'model3') && gimmickVal < 25);
+      gh.classList.toggle('hot', selectedCarId !== 'ae86' && selectedCarId !== 'maybach' && selectedCarId !== 'model3' && gimmickVal > 62);
+    }
   }
 
   $('comboPoints').textContent = String(Math.round(combo)).padStart(4, '0');
@@ -1190,6 +1261,14 @@ $('motionToggle')?.addEventListener('click', () => {
   reduceMotion = !reduceMotion;
   try { localStorage.setItem('akina01_reduce_motion', reduceMotion ? '1' : '0'); } catch {}
   syncPrefsUI();
+});
+$('gimmickToggle')?.addEventListener('click', () => {
+  gimmickEnabled = !gimmickEnabled;
+  const gt = $('gimmickToggle');
+  if (gt) {
+    gt.textContent = gimmickEnabled ? '车型机制: 开' : '车型机制: 关';
+    gt.classList.toggle('selected', gimmickEnabled);
+  }
 });
 
 // 初始化默认选中按钮高亮
