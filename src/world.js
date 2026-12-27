@@ -700,7 +700,37 @@ function buildShibuyaCity(parent, lamps) {
     scr.lookAt(0, sy - 2, 18);
     crossGroup.add(scr);
   }
+  // 赛博涩谷红绿灯潮汐窗口（周期 11s：绿 5.5s -> 黄 1.5s -> 红 4.0s）
+  const signalLampMat = new THREE.MeshBasicMaterial({ color: 0x36ff9d, toneMapped: false });
+  const signalBar = new THREE.Mesh(new THREE.BoxGeometry(10.5, 0.72, 0.35), signalLampMat);
+  signalBar.position.set(0, 7.6, -13.5);
+  crossGroup.add(signalBar);
+
+  const laserWallMat = new THREE.MeshBasicMaterial({
+    color: 0xff288c,
+    transparent: true,
+    opacity: 0.42,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    toneMapped: false,
+  });
+  const laserWall = new THREE.Mesh(new THREE.PlaneGeometry(8.6, 2.8), laserWallMat);
+  laserWall.position.set(0, 1.4, 0);
+  laserWall.visible = false;
+  crossGroup.add(laserWall);
+
+  const crossCarMat = new THREE.MeshBasicMaterial({ color: 0xff80c8, toneMapped: false });
+  const crossCars = [
+    new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.9, 1.8), crossCarMat),
+    new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.9, 1.8), new THREE.MeshBasicMaterial({ color: 0x4ae8ff, toneMapped: false })),
+  ];
+  crossCars[0].position.set(-28, 0.55, -4.5);
+  crossCars[1].position.set(28, 0.55, 4.5);
+  crossGroup.add(crossCars[0], crossCars[1]);
+
   parent.add(crossGroup);
+  const shibuyaSignal = { signalLampMat, laserWall, crossCars, state: 'green', cycle: 0, crossS };
 
   // 横跨人行天桥（s = 185 & s = 1120）
   for (const bridgeS of [185, 1120]) {
@@ -745,6 +775,7 @@ function buildShibuyaCity(parent, lamps) {
     parent.add(g);
     lamps.push({ s, point: g.localToWorld(bulb.position.clone()), isTunnel: false, color: colHex });
   }
+  return shibuyaSignal;
 }
 
 function buildAkinaProps(parent, lamps) {
@@ -990,8 +1021,9 @@ export function createWorld(scene, renderer, mapId = activeMapId, quality = 'hig
   worldGroup.add(puddles);
 
   const lamps = [];
+  let signalCtrl = null;
   if (isShibuya) {
-    buildShibuyaCity(worldGroup, lamps);
+    signalCtrl = buildShibuyaCity(worldGroup, lamps);
   } else {
     buildAkinaProps(worldGroup, lamps);
   }
@@ -1021,11 +1053,36 @@ export function createWorld(scene, renderer, mapId = activeMapId, quality = 'hig
   return {
     skyline,
     isOnPuddle,
+    getSignalState() {
+      if (!signalCtrl) return { active: false, state: 'none', crossS: -1, remaining: 0 };
+      const rem = signalCtrl.state === 'green' ? 5.5 - signalCtrl.cycle : signalCtrl.state === 'yellow' ? 7.0 - signalCtrl.cycle : 11.0 - signalCtrl.cycle;
+      return { active: true, state: signalCtrl.state, crossS: signalCtrl.crossS, remaining: Math.max(0, rem) };
+    },
     setQuality(q) {
       currentQuality = q;
     },
     updateLights(s, dt = 0.016, camPos = null) {
       uTime.value += dt;
+      if (signalCtrl) {
+        signalCtrl.cycle = (signalCtrl.cycle + dt) % 11;
+        const c = signalCtrl.cycle;
+        const st = c < 5.5 ? 'green' : c < 7.0 ? 'yellow' : 'red';
+        signalCtrl.state = st;
+        signalCtrl.signalLampMat.color.setHex(st === 'green' ? 0x36ff9d : st === 'yellow' ? 0xffcb45 : 0xff325a);
+        const isRed = st === 'red';
+        signalCtrl.laserWall.visible = isRed;
+        if (isRed) {
+          const redProg = (c - 7.0) / 4.0;
+          signalCtrl.laserWall.position.y = 1.4 + Math.sin(uTime.value * 12) * 0.08;
+          signalCtrl.crossCars[0].position.x = -34 + redProg * 68;
+          signalCtrl.crossCars[1].position.x = 34 - redProg * 68;
+          signalCtrl.crossCars[0].visible = true;
+          signalCtrl.crossCars[1].visible = true;
+        } else {
+          signalCtrl.crossCars[0].visible = false;
+          signalCtrl.crossCars[1].visible = false;
+        }
+      }
       if (camPos && skyline) {
         skyline.position.x = camPos.x;
         skyline.position.z = camPos.z;

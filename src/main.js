@@ -54,6 +54,7 @@ let finishTimer = 0;
 let lastCountdownSec = 11;
 let introTimer = 0;
 let splashCooldown = 0;
+let signalCooldown = 0;
 
 // 世界 / 雨 / 特效 / 最优轨迹线 / 音频
 let world = createWorld(scene, renderer, selectedMapId, quality);
@@ -378,6 +379,7 @@ function reset() {
   finishTimer = 0;
   introTimer = 0;
   splashCooldown = 0;
+  signalCooldown = 0;
   lastCountdownSec = 11;
   lastGear = 1;
   rpmNorm = 0.28;
@@ -811,6 +813,34 @@ function updatePhysics(dt, isSlowMo = false) {
     effects.smoke(wheelPos, true, null);
   }
 
+  // 赛博涩谷十字路口“红绿灯潮汐窗口”判定
+  signalCooldown = Math.max(0, signalCooldown - dt);
+  if (!isSlowMo && selectedMapId === 'shibuya' && world.getSignalState) {
+    const sig = world.getSignalState();
+    if (sig.active && Math.abs(s - sig.crossS) < 4.5 && signalCooldown <= 0) {
+      signalCooldown = 3.0;
+      if (sig.state === 'green') {
+        combo += 450 * multiplier;
+        boostEnergy = Math.min(1, boostEnergy + 0.25);
+        speed = Math.min(maxSpdEff + 18, speed + 16);
+        notify('GREEN WAVE  //  绿波通行 +450', true);
+      } else if (sig.state === 'red') {
+        if (Math.abs(offset) >= 4.2) {
+          combo += 1200 * multiplier;
+          multiplier = Math.min(6, multiplier + 0.5);
+          notify('RED LIGHT THREAD  //  极险穿缝 +1200', true);
+        } else {
+          speed *= 0.58;
+          addTrauma(0.65);
+          audio.playImpact(0.9);
+          effects.spark(roadPos(s, offset, 0.8), null, 16, 1.3);
+          notify('SIGNAL BARRIER  //  闯红灯受阻', true);
+          bankCombo();
+        }
+      }
+    }
+  }
+
   // 碾过积水带 -> 高频滋啦水花声 + 双轮水花爆发
   splashCooldown = Math.max(0, splashCooldown - dt);
   if (!isSlowMo && speed > 50 && world.isOnPuddle?.(s, offset) && splashCooldown <= 0) {
@@ -888,7 +918,12 @@ function updateHUD(angle = 0, gear = 1, drifting = false) {
 
   const condEl = $('condition');
   if (condEl) {
-    if (blindAttack) { condEl.textContent = 'BLIND ATTACK'; condEl.className = 'cond-blind'; }
+    const sig = selectedMapId === 'shibuya' && world.getSignalState ? world.getSignalState() : null;
+    if (sig?.active && s > 180 && s < 355) {
+      condEl.textContent = `SIGNAL: ${sig.state.toUpperCase()}`;
+      condEl.className = sig.state === 'red' ? 'cond-blind' : sig.state === 'yellow' ? 'cond-scrape' : 'cond-gutter';
+    }
+    else if (blindAttack) { condEl.textContent = 'BLIND ATTACK'; condEl.className = 'cond-blind'; }
     else if (inTunnelNow) { condEl.textContent = 'TUNNEL SECTION'; condEl.className = 'cond-tunnel'; }
     else if (isGutter) { condEl.textContent = 'GUTTER HOOK'; condEl.className = 'cond-gutter'; }
     else if (isBoosting) { condEl.textContent = 'BOOST ACTIVE'; condEl.className = 'cond-boost'; }
