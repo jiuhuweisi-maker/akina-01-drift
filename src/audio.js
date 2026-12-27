@@ -1,4 +1,4 @@
-/** 纯程序化 Web Audio 引擎：调平谐波引擎 + 涡轮泄压阀 + 双共振峰胎啸 + 隧道混响 + 倒计时提示 + 连击低音律动 */
+/** 纯程序化 Web Audio 引擎：6 车差异化声浪（含 Model 3 电驱电流嗡鸣）+ 涡轮泄压阀 + 胎啸 + 隧道混响 + 倒计时 + 低音律动 */
 function makeDriveCurve(amount = 2.1) {
   const n = 256;
   const curve = new Float32Array(n);
@@ -30,6 +30,19 @@ function makePinkNoiseBuffer(ctx, seconds = 3) {
   return buffer;
 }
 
+const DEFAULT_PROFILE = {
+  kind: 'i4',
+  baseHz: 62,
+  maxHz: 162,
+  drive: 2.2,
+  cutoffBase: 340,
+  cutoffSpan: 1380,
+  ratios: [1.0, 1.007, 2.01, 0.5],
+  amounts: [0.22, 0.14, 0.22, 0.26],
+  turbo: 0.55,
+  bovStrength: 0.65,
+};
+
 export class AudioEngine {
   constructor() {
     this.ctx = null;
@@ -40,10 +53,15 @@ export class AudioEngine {
     this.compressor = null;
     this.noiseBuffer = null;
     this.engineOscs = [];
+    this.engineShaper = null;
     this.engineFilter = null;
     this.engineGain = null;
+    this.evOscA = null;
+    this.evOscB = null;
+    this.evGain = null;
     this.turboOsc = null;
     this.turboGain = null;
+    this.rainFilter = null;
     this.rainGain = null;
     this.windFilter = null;
     this.windGain = null;
@@ -55,12 +73,26 @@ export class AudioEngine {
     this.nitroGain = null;
     this.pulseOsc = null;
     this.pulseGain = null;
+    this.profile = { ...DEFAULT_PROFILE };
     this.lastGear = 1;
     this.lastGas = 0;
     this.boostPressure = 0;
     this.scrapeCooldown = 0;
     this.lastUpdateT = 0;
     this.pulsePhase = 0;
+  }
+
+  setCarProfile(profile) {
+    this.profile = { ...DEFAULT_PROFILE, ...(profile || {}) };
+    if (this.engineShaper) {
+      this.engineShaper.curve = makeDriveCurve(this.profile.drive);
+    }
+    if (this.engineOscs.length) {
+      this.engineOscs.forEach((item, idx) => {
+        item.ratio = this.profile.ratios[idx] ?? 1;
+        item.gain.gain.value = this.profile.kind === 'ev' ? 0 : (this.profile.amounts[idx] ?? 0.15);
+      });
+    }
   }
 
   start() {
@@ -73,7 +105,6 @@ export class AudioEngine {
     const ctx = (this.ctx = new AudioCtx());
     if (ctx.state === 'suspended') ctx.resume().catch(() => {});
 
-    // 主总线：Master -> DynamicsCompressor -> Destination（防削波）
     this.compressor = ctx.createDynamicsCompressor();
     this.compressor.threshold.value = -14;
     this.compressor.knee.value = 18;
@@ -86,12 +117,11 @@ export class AudioEngine {
     this.master.gain.value = this.muted ? 0 : 0.34;
     this.master.connect(this.compressor);
 
-    // 车辆/胎啸/回火子总线（用于并联隧道短混响）
     this.sfxBus = ctx.createGain();
     this.sfxBus.gain.value = 1;
     this.sfxBus.connect(this.master);
 
-    // 轻量隧道回声支路（Delay 68ms + Feedback 0.32 + Lowpass 1350Hz）
+    // 隧道短回声支路
     const delay = ctx.createDelay(0.25);
     delay.delayTime.value = 0.068;
     const fb = ctx.createGain();
@@ -109,37 +139,48 @@ export class AudioEngine {
     echoLp.connect(this.tunnelWetGain);
     this.tunnelWetGain.connect(this.master);
 
-    // 1. 多谐波柔和过载引擎（调平后更沉稳少毛刺）
-    const shaper = ctx.createWaveShaper();
-    shaper.curve = makeDriveCurve(2.1);
-    shaper.oversample = '2x';
-
+    // 1. 多谐波燃油引擎
+    this.engineShaper = ctx.createWaveShaper();
+    this.engineShaper.curve = makeDriveCurve(this.profile.drive);
+    this.engineShaper.oversample = '2x';
     this.engineFilter = ctx.createBiquadFilter();
     this.engineFilter.type = 'lowpass';
     this.engineFilter.frequency.value = 540;
     this.engineFilter.Q.value = 1.4;
-
     this.engineGain = ctx.createGain();
     this.engineGain.gain.value = 0.24;
+    this.engineShaper.connect(this.engineFilter).connect(this.engineGain).connect(this.sfxBus);
 
-    shaper.connect(this.engineFilter).connect(this.engineGain).connect(this.sfxBus);
-
-    const oscSpecs = [
-      ['sawtooth', 0.22, 1.0],
-      ['sawtooth', 0.14, 1.007],
-      ['triangle', 0.2, 2.01],
-      ['sine', 0.32, 0.5],
-    ];
-    for (const [type, amount, ratio] of oscSpecs) {
+    const oscTypes = ['sawtooth', 'sawtooth', 'triangle', 'sine'];
+    for (let i = 0; i < 4; i++) {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
-      osc.type = type;
-      osc.frequency.value = 66 * ratio;
-      gain.gain.value = amount;
-      osc.connect(gain).connect(shaper);
+      osc.type = oscTypes[i];
+      osc.frequency.value = 66 * this.profile.ratios[i];
+      gain.gain.value = this.profile.kind === 'ev' ? 0 : this.profile.amounts[i];
+      osc.connect(gain).connect(this.engineShaper);
       osc.start();
-      this.engineOscs.push({ osc, ratio });
+      this.engineOscs.push({ osc, gain, ratio: this.profile.ratios[i] });
     }
+
+    // 1b. 纯电驱电机啸叫与逆变器电流嗡鸣（Model 3 专属）
+    this.evOscA = ctx.createOscillator();
+    this.evOscA.type = 'sine';
+    this.evOscA.frequency.value = 240;
+    this.evOscB = ctx.createOscillator();
+    this.evOscB.type = 'triangle';
+    this.evOscB.frequency.value = 480;
+    const evFilter = ctx.createBiquadFilter();
+    evFilter.type = 'bandpass';
+    evFilter.frequency.value = 1200;
+    evFilter.Q.value = 1.1;
+    this.evGain = ctx.createGain();
+    this.evGain.gain.value = 0;
+    this.evOscA.connect(evFilter);
+    this.evOscB.connect(evFilter);
+    evFilter.connect(this.evGain).connect(this.sfxBus);
+    this.evOscA.start();
+    this.evOscB.start();
 
     // 2. 高转涡轮哨声
     this.turboOsc = ctx.createOscillator();
@@ -153,19 +194,18 @@ export class AudioEngine {
     this.turboOsc.connect(turboHp).connect(this.turboGain).connect(this.sfxBus);
     this.turboOsc.start();
 
-    // 粉红噪声共享源
     this.noiseBuffer = makePinkNoiseBuffer(ctx, 3);
     const noiseSrc = ctx.createBufferSource();
     noiseSrc.buffer = this.noiseBuffer;
     noiseSrc.loop = true;
 
-    // 3. 分层雨夜底噪 + 高速风噪
-    const rainFilter = ctx.createBiquadFilter();
-    rainFilter.type = 'lowpass';
-    rainFilter.frequency.value = 1850;
+    // 3. 分层雨夜底噪（保留 filter 引用以便隧道动态低通闷音）
+    this.rainFilter = ctx.createBiquadFilter();
+    this.rainFilter.type = 'lowpass';
+    this.rainFilter.frequency.value = 1850;
     this.rainGain = ctx.createGain();
     this.rainGain.gain.value = 0.15;
-    noiseSrc.connect(rainFilter).connect(this.rainGain).connect(this.master);
+    noiseSrc.connect(this.rainFilter).connect(this.rainGain).connect(this.master);
 
     this.windFilter = ctx.createBiquadFilter();
     this.windFilter.type = 'bandpass';
@@ -175,7 +215,7 @@ export class AudioEngine {
     this.windGain.gain.value = 0.02;
     noiseSrc.connect(this.windFilter).connect(this.windGain).connect(this.master);
 
-    // 4. 双共振峰湿滑胎啸（收敛至不刺耳区间）
+    // 4. 双共振峰湿滑胎啸
     this.tireFilterA = ctx.createBiquadFilter();
     this.tireFilterA.type = 'bandpass';
     this.tireFilterA.frequency.value = 920;
@@ -190,7 +230,7 @@ export class AudioEngine {
     noiseSrc.connect(this.tireFilterB).connect(this.tireGain);
     this.tireGain.connect(this.sfxBus);
 
-    // 5. 涉水水幕刷刷声
+    // 5. 涉水水幕声
     const sprayFilter = ctx.createBiquadFilter();
     sprayFilter.type = 'highpass';
     sprayFilter.frequency.value = 2500;
@@ -198,7 +238,7 @@ export class AudioEngine {
     this.sprayGain.gain.value = 0;
     noiseSrc.connect(sprayFilter).connect(this.sprayGain).connect(this.master);
 
-    // 6. 排水渠压沟低沉共振
+    // 6. 排水渠低沉共振
     const gutterFilter = ctx.createBiquadFilter();
     gutterFilter.type = 'bandpass';
     gutterFilter.frequency.value = 190;
@@ -216,7 +256,7 @@ export class AudioEngine {
     this.nitroGain.gain.value = 0;
     noiseSrc.connect(nitroFilter).connect(this.nitroGain).connect(this.sfxBus);
 
-    // 8. 克制的暗色低音律动（连击 ×2.2 以上按 128 BPM 浮现）
+    // 8. 暗色低音律动（连击 ×2.2 以上浮现）
     this.pulseOsc = ctx.createOscillator();
     this.pulseOsc.type = 'triangle';
     this.pulseOsc.frequency.value = 55;
@@ -239,12 +279,14 @@ export class AudioEngine {
     }
   }
 
-  /** 环境声场切换：隧道混响 + 抑雨 + 高连击暗色低音脉动 */
   setEnvironment({ inTunnel = false, comboMul = 1, playing = false } = {}) {
     if (!this.ctx || !this.tunnelWetGain) return;
     const t = this.ctx.currentTime;
     this.tunnelWetGain.gain.setTargetAtTime(inTunnel ? 0.34 : 0, t, 0.14);
-    this.rainGain.gain.setTargetAtTime(inTunnel ? 0.035 : 0.15, t, 0.16);
+    this.rainGain.gain.setTargetAtTime(inTunnel ? 0.045 : 0.15, t, 0.16);
+    if (this.rainFilter) {
+      this.rainFilter.frequency.setTargetAtTime(inTunnel ? 440 : 1850, t, 0.16);
+    }
 
     if (playing && comboMul >= 2.2) {
       const bpm = 128;
@@ -266,33 +308,46 @@ export class AudioEngine {
     this.lastUpdateT = t;
 
     const norm = rpmNorm !== null ? rpmNorm : Math.min(1, ((speed % 42) / 42) * 0.85 + 0.15);
-    const baseFreq = 56 + norm * 140 + (boost ? 22 : 0) + gas * 9;
-    for (const item of this.engineOscs) {
-      item.osc.frequency.setTargetAtTime(baseFreq * item.ratio, t, 0.045);
-    }
-    const cutoff = 300 + norm * 1250 + gas * 420 + (boost ? 650 : 0);
-    this.engineFilter.frequency.setTargetAtTime(cutoff, t, 0.05);
-    this.engineGain.gain.setTargetAtTime(0.19 + gas * 0.095 + (boost ? 0.065 : 0), t, 0.06);
+    const pr = this.profile;
+    const speedFactor = Math.min(1, speed / 150);
 
-    const targetBoost = gas > 0.5 && norm > 0.48 ? Math.min(1, (norm - 0.35) * 1.3 + (boost ? 0.45 : 0)) : 0;
-    this.boostPressure += (targetBoost - this.boostPressure) * Math.min(1, dt * (targetBoost > this.boostPressure ? 2.4 : 4.5));
-    this.turboOsc.frequency.setTargetAtTime(1450 + this.boostPressure * 1800 + (boost ? 340 : 0), t, 0.06);
-    this.turboGain.gain.setTargetAtTime(this.boostPressure * (0.015 + (boost ? 0.014 : 0)), t, 0.06);
+    if (pr.kind === 'ev') {
+      // 纯电驱：电机啸叫 + 逆变器电流嗡鸣（无燃油锯齿/BOV/回火）
+      const evFreq = 190 + speedFactor * 660 + (boost ? 190 : 0) + gas * 45;
+      this.evOscA.frequency.setTargetAtTime(evFreq, t, 0.04);
+      this.evOscB.frequency.setTargetAtTime(evFreq * 2.02, t, 0.04);
+      const evVol = 0.04 + speedFactor * 0.08 + gas * 0.045 + (boost ? 0.05 : 0);
+      this.evGain.gain.setTargetAtTime(evVol, t, 0.05);
+      this.engineGain.gain.setTargetAtTime(0, t, 0.04);
+      this.turboGain.gain.setTargetAtTime(0, t, 0.04);
+    } else {
+      this.evGain.gain.setTargetAtTime(0, t, 0.04);
+      const baseFreq = pr.baseHz + norm * (pr.maxHz - pr.baseHz) + (boost ? 22 : 0) + gas * 9;
+      for (const item of this.engineOscs) {
+        item.osc.frequency.setTargetAtTime(baseFreq * item.ratio, t, 0.045);
+      }
+      const cutoff = pr.cutoffBase + norm * pr.cutoffSpan + gas * 420 + (boost ? 650 : 0);
+      this.engineFilter.frequency.setTargetAtTime(cutoff, t, 0.05);
+      this.engineGain.gain.setTargetAtTime(0.19 + gas * 0.095 + (boost ? 0.065 : 0), t, 0.06);
 
-    if (this.lastGas > 0.5 && gas < 0.2 && this.boostPressure > 0.38 && speed > 55) {
-      this.triggerBov(this.boostPressure);
-      if (this.boostPressure > 0.62) this.triggerBackfire(0.6);
-      this.boostPressure *= 0.25;
-    }
+      const targetBoost = pr.turbo > 0 && gas > 0.5 && norm > 0.48 ? Math.min(1, (norm - 0.35) * 1.3 + (boost ? 0.45 : 0)) : 0;
+      this.boostPressure += (targetBoost - this.boostPressure) * Math.min(1, dt * (targetBoost > this.boostPressure ? 2.4 : 4.5));
+      this.turboOsc.frequency.setTargetAtTime(1450 + this.boostPressure * 1800 + (boost ? 340 : 0), t, 0.06);
+      this.turboGain.gain.setTargetAtTime(this.boostPressure * pr.turbo * (0.015 + (boost ? 0.014 : 0)), t, 0.06);
 
-    if (gear > this.lastGear && speed > 28) {
-      this.triggerBov(Math.max(0.48, this.boostPressure));
-      this.triggerBackfire(boost ? 0.85 : 0.42);
-      this.boostPressure *= 0.35;
+      if (pr.bovStrength > 0 && this.lastGas > 0.5 && gas < 0.2 && this.boostPressure > 0.38 && speed > 55) {
+        this.triggerBov(this.boostPressure * pr.bovStrength);
+        if (this.boostPressure > 0.62) this.triggerBackfire(0.6);
+        this.boostPressure *= 0.25;
+      }
+      if (pr.bovStrength > 0 && gear > this.lastGear && speed > 28) {
+        this.triggerBov(Math.max(0.45, this.boostPressure) * pr.bovStrength);
+        this.triggerBackfire(boost ? 0.85 : 0.42);
+        this.boostPressure *= 0.35;
+      }
     }
 
     const slideIntensity = Math.min(1, Math.max(0, (drift - 5.5) / 26));
-    const speedFactor = Math.min(1, speed / 150);
     this.tireFilterA.frequency.setTargetAtTime(900 + slideIntensity * 220, t, 0.06);
     this.tireFilterB.frequency.setTargetAtTime(1920 + slideIntensity * 420, t, 0.06);
     this.tireGain.gain.setTargetAtTime(slideIntensity * 0.17, t, 0.055);
@@ -300,14 +355,13 @@ export class AudioEngine {
 
     this.windFilter.frequency.setTargetAtTime(420 + speedFactor * 1150, t, 0.08);
     this.windGain.gain.setTargetAtTime(0.02 + speedFactor * 0.13, t, 0.08);
-    this.nitroGain.gain.setTargetAtTime(boost ? 0.3 : 0, t, 0.06);
+    this.nitroGain.gain.setTargetAtTime(boost ? (pr.kind === 'ev' ? 0.18 : 0.3) : 0, t, 0.06);
 
     this.scrapeCooldown = Math.max(0, this.scrapeCooldown - dt);
     this.lastGear = gear;
     this.lastGas = gas;
   }
 
-  /** 最后 10 秒倒计时提示滴答声 */
   playCountdownTick(isFinalThree = false) {
     if (!this.ctx || !this.master) return;
     const ctx = this.ctx;
@@ -316,12 +370,10 @@ export class AudioEngine {
     osc.type = 'sine';
     osc.frequency.setValueAtTime(isFinalThree ? 1180 : 880, t);
     osc.frequency.exponentialRampToValueAtTime(isFinalThree ? 740 : 620, t + 0.08);
-
     const g = ctx.createGain();
     g.gain.setValueAtTime(0.001, t);
     g.gain.linearRampToValueAtTime(isFinalThree ? 0.24 : 0.14, t + 0.008);
     g.gain.exponentialRampToValueAtTime(0.001, t + 0.11);
-
     osc.connect(g).connect(this.master);
     osc.start(t);
     osc.stop(t + 0.12);
@@ -334,23 +386,19 @@ export class AudioEngine {
     const s = Math.max(0.25, Math.min(1, strength));
     const src = ctx.createBufferSource();
     src.buffer = this.noiseBuffer;
-
     const filter = ctx.createBiquadFilter();
     filter.type = 'bandpass';
     filter.frequency.setValueAtTime(2500 + s * 800, t);
     filter.frequency.exponentialRampToValueAtTime(1120, t + 0.34);
     filter.Q.value = 3.0;
-
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(0.001, t);
-    const pulses = [0, 0.075, 0.145, 0.21];
-    pulses.forEach((offset, idx) => {
+    [0, 0.075, 0.145, 0.21].forEach((offset, idx) => {
       const peak = 0.28 * s * Math.pow(0.68, idx);
       gain.gain.linearRampToValueAtTime(peak, t + offset + 0.012);
       gain.gain.exponentialRampToValueAtTime(0.008, t + offset + 0.062);
     });
     gain.gain.exponentialRampToValueAtTime(0.001, t + 0.38);
-
     src.connect(filter).connect(gain).connect(this.sfxBus);
     src.start(t);
     src.stop(t + 0.4);
@@ -361,12 +409,10 @@ export class AudioEngine {
     const ctx = this.ctx;
     const t = ctx.currentTime;
     const s = Math.max(0.2, Math.min(1, strength));
-
     const osc = ctx.createOscillator();
     osc.type = 'triangle';
     osc.frequency.setValueAtTime(125 + s * 32, t);
     osc.frequency.exponentialRampToValueAtTime(36, t + 0.12);
-
     const oscGain = ctx.createGain();
     oscGain.gain.setValueAtTime(0.22 * s, t);
     oscGain.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
@@ -390,8 +436,7 @@ export class AudioEngine {
 
   updateGutter(intensity, speed = 0) {
     if (!this.ctx || !this.gutterGain) return;
-    const level = intensity * Math.min(1, speed / 90) * 0.32;
-    this.gutterGain.gain.setTargetAtTime(level, this.ctx.currentTime, 0.05);
+    this.gutterGain.gain.setTargetAtTime(intensity * Math.min(1, speed / 90) * 0.32, this.ctx.currentTime, 0.05);
   }
 
   playScrape(intensity = 0.5) {
@@ -401,18 +446,14 @@ export class AudioEngine {
     const t = ctx.currentTime;
     const src = ctx.createBufferSource();
     src.buffer = this.noiseBuffer;
-
     const hp = ctx.createBiquadFilter();
     hp.type = 'bandpass';
     hp.frequency.setValueAtTime(2200 + Math.random() * 800, t);
     hp.Q.value = 3.6;
-
     const gain = ctx.createGain();
-    const peak = Math.min(0.28, 0.12 + intensity * 0.16);
     gain.gain.setValueAtTime(0.001, t);
-    gain.gain.linearRampToValueAtTime(peak, t + 0.015);
+    gain.gain.linearRampToValueAtTime(Math.min(0.28, 0.12 + intensity * 0.16), t + 0.015);
     gain.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
-
     src.connect(hp).connect(gain).connect(this.sfxBus);
     src.start(t);
     src.stop(t + 0.2);
@@ -423,20 +464,16 @@ export class AudioEngine {
     const ctx = this.ctx;
     const t = ctx.currentTime;
     const s = Math.max(0.3, Math.min(1.2, intensity));
-
     const osc = ctx.createOscillator();
     osc.type = 'sawtooth';
     osc.frequency.setValueAtTime(112, t);
     osc.frequency.exponentialRampToValueAtTime(28, t + 0.22);
-
     const lp = ctx.createBiquadFilter();
     lp.type = 'lowpass';
     lp.frequency.value = 250;
-
     const g = ctx.createGain();
     g.gain.setValueAtTime(0.5 * s, t);
     g.gain.exponentialRampToValueAtTime(0.001, t + 0.28);
-
     osc.connect(lp).connect(g).connect(this.sfxBus);
     osc.start(t);
     osc.stop(t + 0.3);
@@ -456,14 +493,10 @@ export class AudioEngine {
   }
 
   suspend() {
-    if (this.ctx && this.ctx.state === 'running') {
-      this.ctx.suspend().catch(() => {});
-    }
+    if (this.ctx && this.ctx.state === 'running') this.ctx.suspend().catch(() => {});
   }
 
   resume() {
-    if (this.ctx && this.ctx.state === 'suspended') {
-      this.ctx.resume().catch(() => {});
-    }
+    if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
   }
 }
