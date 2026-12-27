@@ -12,3 +12,14 @@
 | 2017 Mercedes-Benz C 63 AMG DTM | `public/models/c63-dtm.glb` | 待核对 | 待核对（包内无许可文件） | 本地提供 |
 
 > 注意：部分模型为 CC BY-NC / CC BY-NC-SA 非商业许可，请勿用于商业分发；`c63-dtm.glb` 包内未附带许可说明文件，对外发布前请先补充核对。
+
+## 环境与 PBR 材质贴图（CC0 1.0）
+
+存放于 `public/textures/`，全部下载自 [Poly Haven](https://polyhaven.com/)（CC0 1.0 Public Domain），单张文件均控制在 1 MB 以内：
+
+| 资产名称 | 本地文件 | 许可证 | 来源 |
+| :--- | :--- | :--- | :--- |
+| Asphalt Track (1K JPG) | `asphalt_diff.jpg`, `asphalt_rough.jpg`, `asphalt_nor.jpg` | CC0 1.0 | https://polyhaven.com/a/asphalt_track |
+| Concrete Wall 008 (1K JPG) | `concrete_diff.jpg`, `concrete_rough.jpg`, `concrete_nor.jpg` | CC0 1.0 | https://polyhaven.com/a/concrete_wall_008 |
+| Shanghai Bund (压缩至 2048×1024 JPG) | `env_shibuya.jpg` | CC0 1.0 | https://polyhaven.com/a/shanghai_bund |
+| Narrow Moonlit Road (压缩至 2048×1024 JPG) | `env_akina.jpg` | CC0 1.0 | https://polyhaven.com/a/narrow_moonlit_road |
