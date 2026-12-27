@@ -285,7 +285,10 @@ export class AudioEngine {
     this.tunnelWetGain.gain.setTargetAtTime(inTunnel ? 0.34 : 0, t, 0.14);
     this.rainGain.gain.setTargetAtTime(inTunnel ? 0.045 : 0.15, t, 0.16);
     if (this.rainFilter) {
-      this.rainFilter.frequency.setTargetAtTime(inTunnel ? 440 : 1850, t, 0.16);
+      this.rainFilter.frequency.setTargetAtTime(inTunnel ? 420 : 1850, t, 0.16);
+    }
+    if (this.windFilter) {
+      this.windFilter.Q.setTargetAtTime(inTunnel ? 1.5 : 0.65, t, 0.16);
     }
 
     if (playing && comboMul >= 2.2) {
@@ -490,6 +493,33 @@ export class AudioEngine {
     src.connect(bp).connect(ng).connect(this.sfxBus);
     src.start(t);
     src.stop(t + 0.26);
+  }
+
+  playPuddleSplash(intensity = 0.7) {
+    if (!this.ctx || !this.noiseBuffer) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const s = Math.max(0.25, Math.min(1, intensity));
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.setValueAtTime(1750, t);
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(3400 + Math.random() * 600, t);
+    bp.frequency.exponentialRampToValueAtTime(1400, t + 0.22);
+    bp.Q.value = 1.4;
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.001, t);
+    gain.gain.linearRampToValueAtTime(0.26 * s, t + 0.018);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.26);
+
+    src.connect(hp).connect(bp).connect(gain).connect(this.master);
+    src.start(t);
+    src.stop(t + 0.28);
   }
 
   playLightFlash(turningOn = true) {

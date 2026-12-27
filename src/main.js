@@ -52,6 +52,8 @@ let elapsed = 0;
 let remaining = 60;
 let finishTimer = 0;
 let lastCountdownSec = 11;
+let introTimer = 0;
+let splashCooldown = 0;
 
 // 世界 / 雨 / 特效 / 最优轨迹线 / 音频
 let world = createWorld(scene, renderer, selectedMapId, quality);
@@ -374,6 +376,8 @@ function reset() {
   elapsed = 0;
   remaining = 60;
   finishTimer = 0;
+  introTimer = 0;
+  splashCooldown = 0;
   lastCountdownSec = 11;
   lastGear = 1;
   rpmNorm = 0.28;
@@ -415,6 +419,7 @@ function reset() {
 function start() {
   reset();
   state = 'playing';
+  introTimer = reduceMotion ? 0 : 1.0;
   $('menu').classList.add('hidden');
   $('result').classList.add('hidden');
   $('pauseScreen').classList.add('hidden');
@@ -431,7 +436,7 @@ function beginFinish() {
   if (state !== 'playing') return;
   bankCombo();
   state = 'finishing';
-  finishTimer = 0.95;
+  finishTimer = 1.1;
   $('touch').classList.add('hidden');
   $('timer').classList.remove('urgent');
   notify(mode === 'race' ? `FINISH  //  第 ${playerRank} 名` : 'FINISH  //  结算', true);
@@ -806,6 +811,22 @@ function updatePhysics(dt, isSlowMo = false) {
     effects.smoke(wheelPos, true, null);
   }
 
+  // 碾过积水带 -> 高频滋啦水花声 + 双轮水花爆发
+  splashCooldown = Math.max(0, splashCooldown - dt);
+  if (!isSlowMo && speed > 50 && world.isOnPuddle?.(s, offset) && splashCooldown <= 0) {
+    splashCooldown = 0.42;
+    audio.playPuddleSplash(Math.min(1, speed / 150));
+    for (const side of [-0.92, 0.92]) {
+      wheelPos.set(
+        playerCar.root.position.x + Math.cos(yaw) * side + Math.sin(yaw) * 1.45,
+        playerCar.root.position.y + 0.14,
+        playerCar.root.position.z - Math.sin(yaw) * side + Math.cos(yaw) * 1.45
+      );
+      wheelVel.set(-tangentDir.x * 5, 2.2, -tangentDir.z * 5);
+      effects.smoke(wheelPos, true, wheelVel);
+    }
+  }
+
   trailClock += dt;
   if (trailClock > 0.022) {
     trailClock = 0;
@@ -982,13 +1003,32 @@ function updateCamera(dt, t, renderS, renderOffset, renderYaw) {
   }
 
   if (state === 'finishing') {
-    const swing = renderYaw + 0.72 * (1 - finishTimer / 0.95);
-    desiredCamera.set(p.x + Math.sin(swing) * 7.8, p.y + 2.35, p.z + Math.cos(swing) * 7.8);
-    desiredLook.set(p.x, p.y + 0.95, p.z);
-    camera.position.lerp(desiredCamera, expAlpha(4.5, dt));
-    lookTarget.lerp(desiredLook, expAlpha(6.0, dt));
+    // 1.1s 慢动作低角度侧影定格结算
+    const prog = 1 - finishTimer / 1.1;
+    const swing = renderYaw + 1.15 * prog;
+    desiredCamera.set(p.x + Math.sin(swing) * 6.8, p.y + 1.45 + prog * 0.4, p.z + Math.cos(swing) * 6.8);
+    desiredLook.set(p.x, p.y + 0.78, p.z);
+    camera.position.lerp(desiredCamera, expAlpha(4.8, dt));
+    lookTarget.lerp(desiredLook, expAlpha(6.2, dt));
     camera.lookAt(lookTarget);
-    camera.fov = THREE.MathUtils.lerp(camera.fov, 60, expAlpha(2.5, dt));
+    camera.fov = THREE.MathUtils.lerp(camera.fov, 54, expAlpha(2.8, dt));
+    camera.updateProjectionMatrix();
+    return;
+  }
+
+  // 开局 1.0s 低机位绕车切回所选视角（不卡输入）
+  if (state === 'playing' && introTimer > 0) {
+    introTimer = Math.max(0, introTimer - dt);
+    const prog = 1 - introTimer / 1.0;
+    const orbit = lerpAngle(renderYaw + 1.85, renderYaw, prog * prog);
+    const dist = THREE.MathUtils.lerp(5.8, mobile ? 12.8 : 9.6, prog);
+    const h = THREE.MathUtils.lerp(1.45, mobile ? 4.9 : 3.9, prog);
+    desiredCamera.set(p.x + Math.sin(orbit) * dist, p.y + h, p.z + Math.cos(orbit) * dist);
+    desiredLook.set(p.x - Math.sin(renderYaw) * (2 + prog * 10), p.y + 1.05, p.z - Math.cos(renderYaw) * (2 + prog * 10));
+    camera.position.lerp(desiredCamera, expAlpha(8.5, dt));
+    lookTarget.lerp(desiredLook, expAlpha(9.5, dt));
+    camera.lookAt(lookTarget);
+    camera.fov = THREE.MathUtils.lerp(camera.fov, mobile ? 80 : 70, expAlpha(3.2, dt));
     camera.updateProjectionMatrix();
     return;
   }
