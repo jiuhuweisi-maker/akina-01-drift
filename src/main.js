@@ -190,6 +190,26 @@ let lastDriftEndTime = -10;
 let transitionCooldown = 0;
 let playerRank = 1;
 
+// 相机偏好 & 减弱震动持久化
+const CAM_MODES = ['far', 'near', 'hood'];
+const CAM_LABELS = { far: '追尾远视角', near: '追尾近视角', hood: '引擎盖视角' };
+let camMode = 'far';
+let reduceMotion = false;
+try {
+  const savedCam = localStorage.getItem('akina01_cam');
+  if (CAM_MODES.includes(savedCam)) camMode = savedCam;
+  reduceMotion = localStorage.getItem('akina01_reduce_motion') === '1';
+} catch {}
+
+// 固定物理步长累加器（防帧率抖动与发晕）
+const FIXED_DT = 1 / 120;
+let physAccum = 0;
+let prevS = 30;
+let prevOffset = 0;
+let prevYaw = 0;
+let camHeading = 0;
+const smoothedLookPos = new THREE.Vector3();
+
 // 性能统计与 F3
 let frameAccum = 0;
 let frameSamples = 0;
@@ -818,62 +838,145 @@ function drawMap() {
   ctx.fill();
 }
 
-function updateCamera(dt, t) {
+function syncPrefsUI() {
+  const mt = $('motionToggle');
+  if (mt) {
+    mt.textContent = reduceMotion ? '减弱震动: 开' : '减弱震动: 关';
+    mt.classList.toggle('selected', reduceMotion);
+  }
+  const cb = $('camBtn');
+  if (cb) cb.textContent = camMode === 'far' ? '远' : camMode === 'near' ? '近' : '盖';
+}
+
+function cycleCamera() {
+  const idx = CAM_MODES.indexOf(camMode);
+  camMode = CAM_MODES[(idx + 1) % CAM_MODES.length];
+  try { localStorage.setItem('akina01_cam', camMode); } catch {}
+  syncPrefsUI();
+  notify(`CAM  //  ${CAM_LABELS[camMode]}`, true);
+}
+
+function expAlpha(k, dt) {
+  return 1 - Math.exp(-k * dt);
+}
+
+function updateCamera(dt, t, renderS, renderOffset, renderYaw) {
   const p = playerCar.root.position;
   const mobile = innerWidth < 750;
-  const road = roadAt(s);
+  const road = roadAt(renderS);
 
   if (state === 'menu') {
-    const orbit = road.heading + 0.62 + Math.sin(t * 0.24) * 0.2;
+    const orbit = road.heading + 0.62 + Math.sin(t * 0.24) * 0.18;
     const dist = mobile ? 7.6 : 6.2;
-    desiredCamera.set(p.x + Math.sin(orbit) * dist, p.y + 1.85 + Math.sin(t * 0.35) * 0.12, p.z + Math.cos(orbit) * dist);
+    desiredCamera.set(p.x + Math.sin(orbit) * dist, p.y + 1.85 + Math.sin(t * 0.35) * 0.1, p.z + Math.cos(orbit) * dist);
     desiredLook.set(p.x - Math.sin(road.heading) * 1.4, p.y + 0.78, p.z - Math.cos(road.heading) * 1.4);
-    if (!camReady) { camera.position.copy(desiredCamera); lookTarget.copy(desiredLook); camReady = true; }
+    if (!camReady) { camera.position.copy(desiredCamera); lookTarget.copy(desiredLook); camHeading = road.heading; camReady = true; }
     else {
-      camera.position.lerp(desiredCamera, 1 - Math.exp(-3.4 * dt));
-      lookTarget.lerp(desiredLook, 1 - Math.exp(-4.0 * dt));
+      camera.position.lerp(desiredCamera, expAlpha(3.4, dt));
+      lookTarget.lerp(desiredLook, expAlpha(4.0, dt));
     }
     camera.lookAt(lookTarget);
-    camera.fov = THREE.MathUtils.damp(camera.fov, mobile ? 56 : 50, 2.5, dt);
+    camera.fov = THREE.MathUtils.lerp(camera.fov, mobile ? 56 : 50, expAlpha(2.5, dt));
     camera.updateProjectionMatrix();
     return;
   }
 
   if (state === 'finishing') {
-    const swing = yaw + 0.72 * (1 - finishTimer / 0.95);
+    const swing = renderYaw + 0.72 * (1 - finishTimer / 0.95);
     desiredCamera.set(p.x + Math.sin(swing) * 7.8, p.y + 2.35, p.z + Math.cos(swing) * 7.8);
     desiredLook.set(p.x, p.y + 0.95, p.z);
-    camera.position.lerp(desiredCamera, 1 - Math.exp(-4.5 * dt));
-    lookTarget.lerp(desiredLook, 1 - Math.exp(-6.0 * dt));
+    camera.position.lerp(desiredCamera, expAlpha(4.5, dt));
+    lookTarget.lerp(desiredLook, expAlpha(6.0, dt));
     camera.lookAt(lookTarget);
-    camera.fov = THREE.MathUtils.damp(camera.fov, 60, 2.5, dt);
+    camera.fov = THREE.MathUtils.lerp(camera.fov, 60, expAlpha(2.5, dt));
     camera.updateProjectionMatrix();
     return;
   }
 
-  const camAngle = lerpAngle(road.heading, yaw, 0.32);
-  const ahead = roadAt(Math.min(getTrackLength(), s + 42));
-  const curveShift = THREE.MathUtils.clamp((ahead.heading - road.heading) * 14, -5.5, 5.5);
-  const follow = mobile ? 14.0 : 9.4 + Math.min(1.6, speed / 150) + (isBoosting ? 0.9 : 0);
-  const height = mobile ? 4.9 : 3.85 + Math.min(0.45, speed / 260);
+  // 引擎盖/车头视角（自动贴合当前车包围盒前机盖高度，水平极稳）
+  if (camMode === 'hood') {
+    const b = playerCar.bounds;
+    const hoodY = Math.max(0.85, b.maxY * 0.84);
+    const hoodZ = Math.min(-0.4, b.minZ * 0.26);
+    desiredCamera.set(
+      p.x + Math.sin(renderYaw) * hoodZ,
+      p.y + hoodY,
+      p.z + Math.cos(renderYaw) * hoodZ
+    );
+    const lookDir = lerpAngle(road.heading, renderYaw, 0.55);
+    desiredLook.set(
+      desiredCamera.x - Math.sin(lookDir) * 32,
+      desiredCamera.y - 0.55,
+      desiredCamera.z - Math.cos(lookDir) * 32
+    );
+    camera.position.copy(desiredCamera);
+    lookTarget.lerp(desiredLook, expAlpha(18, dt));
+    camera.lookAt(lookTarget);
+    const shakeScale = reduceMotion ? 0.2 : 0.45;
+    if (trauma > 0) {
+      const amt = Math.min(1, trauma) * Math.min(1, trauma) * shakeScale;
+      camera.position.x += THREE.MathUtils.clamp(Math.sin(t * 73) * amt * 0.08, -0.09, 0.09);
+      camera.position.y += THREE.MathUtils.clamp(Math.cos(t * 89) * amt * 0.05, -0.06, 0.06);
+      trauma = Math.max(0, trauma - dt * 2.1);
+    }
+    const baseFov = (mobile ? 82 : 76) + (selectedMapId === 'akina' && mode === 'timeattack' && remaining <= 10 ? 2 : 0);
+    camera.fov = THREE.MathUtils.lerp(camera.fov, Math.min(96, baseFov + Math.max(0, speed - 75) * 0.1 + (isBoosting ? 4.8 : 0)), expAlpha(3.4, dt));
+    camera.updateProjectionMatrix();
+    return;
+  }
 
-  desiredCamera.set(p.x + Math.sin(camAngle) * follow, p.y + height, p.z + Math.cos(camAngle) * follow);
-  desiredLook.set(p.x - Math.sin(camAngle) * (mobile ? 10 : 15) + road.rightX * curveShift, p.y + 1.25, p.z - Math.cos(camAngle) * (mobile ? 10 : 15) + road.rightZ * curveShift);
+  // 追尾视角优先跟随【速度方向】，仅混合 ~15% 车身 yaw，确保大角度漂移地平线稳固不晕
+  const fwdSpd = Math.max(1.5, speed / 3.6);
+  const slipAngle = Math.atan2(lateral, fwdSpd);
+  const velHeading = road.heading - slipAngle * 0.35;
+  const targetHeading = lerpAngle(velHeading, renderYaw, 0.15);
+  camHeading = lerpAngle(camHeading, targetHeading, expAlpha(6.2, dt));
 
-  camera.position.lerp(desiredCamera, 1 - Math.exp(-5.4 * dt));
-  lookTarget.lerp(desiredLook, 1 - Math.exp(-6.8 * dt));
+  const ahead = roadAt(Math.min(getTrackLength(), renderS + 42));
+  const curveShift = THREE.MathUtils.clamp((ahead.heading - road.heading) * 10, -4.2, 4.2);
+
+  const isNear = camMode === 'near';
+  const follow = isNear
+    ? (mobile ? 9.4 : 6.4 + Math.min(0.9, speed / 220))
+    : (mobile ? 13.8 : 9.6 + Math.min(1.4, speed / 170) + (isBoosting ? 0.75 : 0));
+  const height = isNear
+    ? (mobile ? 3.2 : 2.35 + Math.min(0.25, speed / 320))
+    : (mobile ? 4.9 : 3.9 + Math.min(0.35, speed / 300));
+
+  desiredCamera.set(
+    p.x + Math.sin(camHeading) * follow,
+    p.y + height,
+    p.z + Math.cos(camHeading) * follow
+  );
+  desiredLook.set(
+    p.x - Math.sin(camHeading) * (mobile ? 10 : 15) + road.rightX * curveShift,
+    p.y + (isNear ? 1.0 : 1.22),
+    p.z - Math.cos(camHeading) * (mobile ? 10 : 15) + road.rightZ * curveShift
+  );
+
+  camera.position.lerp(desiredCamera, expAlpha(isNear ? 8.5 : 6.8, dt));
+  lookTarget.lerp(desiredLook, expAlpha(9.2, dt));
+
+  // 严格克制的撞墙/加速震动（夹紧最大值 + 减弱震动开关）
+  const shakeScale = reduceMotion ? 0.2 : 1.0;
   if (trauma > 0) {
-    const amt = trauma * trauma;
-    camera.position.x += Math.sin(t * 97) * amt * 0.22;
-    camera.position.y += Math.cos(t * 113) * amt * 0.14;
-    trauma = Math.max(0, trauma - dt * 1.45);
+    const amt = trauma * trauma * shakeScale;
+    const dx = THREE.MathUtils.clamp(Math.sin(t * 79) * amt * 0.14, -0.09, 0.09);
+    const dy = THREE.MathUtils.clamp(Math.cos(t * 93) * amt * 0.09, -0.06, 0.06);
+    camera.position.x += dx;
+    camera.position.y += dy;
+    trauma = Math.max(0, trauma - dt * 2.0);
   }
   camera.lookAt(lookTarget);
-  camRoll = THREE.MathUtils.damp(camRoll, THREE.MathUtils.clamp(-steering * 0.025, -0.028, 0.028), 5.5, dt);
-  camera.rotateZ(camRoll);
 
-  const baseFov = (mobile ? 80 : 70) + (selectedMapId === 'akina' && mode === 'timeattack' && remaining <= 10 ? 2 : 0);
-  camera.fov = THREE.MathUtils.damp(camera.fov, Math.min(92, baseFov + Math.max(0, speed - 75) * 0.1 + (isBoosting ? 5.2 : 0)), 2.8, dt);
+  // 严格克制的侧倾上限 ≤ 1.5°（±0.026 rad）；减弱震动时归 0
+  const maxRoll = reduceMotion ? 0 : 0.026;
+  const targetRoll = THREE.MathUtils.clamp(-steering * 0.022, -maxRoll, maxRoll);
+  camRoll = THREE.MathUtils.lerp(camRoll, targetRoll, expAlpha(5.2, dt));
+  if (Math.abs(camRoll) > 0.0002) camera.rotateZ(camRoll);
+
+  const baseFov = (mobile ? (isNear ? 78 : 80) : (isNear ? 66 : 70)) + (selectedMapId === 'akina' && mode === 'timeattack' && remaining <= 10 ? 2 : 0);
+  camera.fov = THREE.MathUtils.lerp(camera.fov, Math.min(92, baseFov + Math.max(0, speed - 75) * 0.08 + (isBoosting ? 4.2 : 0)), expAlpha(3.0, dt));
   camera.updateProjectionMatrix();
 }
 
@@ -911,23 +1014,46 @@ function updatePerfHud(dt) {
 
 function frame(now) {
   requestAnimationFrame(frame);
-  const realDt = Math.min((now - last) / 1000, 0.25);
+  const realDt = Math.min((now - last) / 1000, 0.1);
   const dt = Math.min(realDt, 0.05);
   last = now;
   const t = now / 1000;
 
   updateAdaptiveDpr(realDt);
 
+  let renderS = s;
+  let renderOffset = offset;
+  let renderYaw = yaw;
+
+  // 1) 固定物理步长累加 + 插值（消除帧率波动引起的视角颤抖）
   if (state === 'playing') {
     elapsed += realDt;
-    const steps = Math.max(1, Math.ceil(realDt / 0.033));
-    for (let i = 0; i < steps && state === 'playing'; i++) updatePhysics(realDt / steps, false);
+    physAccum = Math.min(physAccum + realDt, FIXED_DT * 6);
+    while (physAccum >= FIXED_DT && state === 'playing') {
+      prevS = s;
+      prevOffset = offset;
+      prevYaw = yaw;
+      updatePhysics(FIXED_DT, false);
+      physAccum -= FIXED_DT;
+    }
+    const alpha = THREE.MathUtils.clamp(physAccum / FIXED_DT, 0, 1);
+    renderS = THREE.MathUtils.lerp(prevS, s, alpha);
+    renderOffset = THREE.MathUtils.lerp(prevOffset, offset, alpha);
+    renderYaw = lerpAngle(prevYaw, yaw, alpha);
+
+    // 2) 统一先更新车辆插值位置与姿态
+    const rp = roadAt(renderS);
+    playerCar.root.position.set(rp.x + rp.rightX * renderOffset, rp.y + 0.03, rp.z + rp.rightZ * renderOffset);
+    playerCar.root.rotation.y = renderYaw;
+
     if (state === 'playing') {
       updateHUD(Math.abs(Math.atan2(lateral, Math.max(3, speed / 3.6))) * (180 / Math.PI), lastGear, isDrifting || comboHold > 0);
     }
   } else if (state === 'finishing') {
     finishTimer -= realDt;
+    prevS = s; prevOffset = offset; prevYaw = yaw;
     updatePhysics(dt * 0.22, true);
+    renderS = s; renderOffset = offset; renderYaw = yaw;
     if (finishTimer <= 0) showResult();
   } else if (state === 'menu') {
     const p = roadAt(s);
@@ -935,11 +1061,14 @@ function frame(now) {
     playerCar.root.rotation.y = p.heading;
     playerCar.shell.rotation.z = Math.sin(t * 0.9) * 0.008;
     playerCar.setLightState({ brake: false, drift: false, boost: false }, dt);
+    prevS = s; prevOffset = offset; prevYaw = p.heading;
+    renderS = s; renderOffset = offset; renderYaw = p.heading;
   }
 
-  updateCamera(dt, t);
-  world.updateLights(s, dt, camera.position);
-  rain.update(dt, state === 'playing' ? speed : 28, state === 'playing' ? yaw : roadAt(s).heading, inTunnelNow);
+  // 3) 全部车辆姿态完成后，最后更新相机
+  updateCamera(dt, t, renderS, renderOffset, renderYaw);
+  world.updateLights(renderS, dt, camera.position);
+  rain.update(dt, state === 'playing' ? speed : 28, state === 'playing' ? renderYaw : roadAt(renderS).heading, inTunnelNow);
   effects.update(dt);
 
   if (lastNotice && now - lastNotice > 1350) $('toast').classList.remove('show');
@@ -961,6 +1090,7 @@ window.addEventListener('resize', resize);
 window.addEventListener('keydown', (e) => {
   if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'F3'].includes(e.code)) e.preventDefault();
   if (e.code === 'F3') { perfHudVisible = !perfHudVisible; $('perfHud')?.classList.toggle('hidden', !perfHudVisible); return; }
+  if (e.code === 'KeyC') { cycleCamera(); return; }
   if (e.code === 'KeyR' && (state === 'playing' || state === 'paused' || state === 'result')) { start(); return; }
   keys.add(e.code);
   if (e.code === 'Escape' || e.code === 'KeyP') pause();
@@ -1022,8 +1152,16 @@ $('pause').onclick = pause;
 $('resume').onclick = pause;
 $('mute').onclick = () => { audio.setMuted(!audio.muted); $('mute').textContent = audio.muted ? '♫ OFF' : '♫ ON'; };
 
+$('camBtn')?.addEventListener('click', (e) => { e.preventDefault(); cycleCamera(); });
+$('motionToggle')?.addEventListener('click', () => {
+  reduceMotion = !reduceMotion;
+  try { localStorage.setItem('akina01_reduce_motion', reduceMotion ? '1' : '0'); } catch {}
+  syncPrefsUI();
+});
+
 // 初始化默认选中按钮高亮
 document.querySelectorAll('[data-quality]').forEach((b) => b.classList.toggle('selected', b.dataset.quality === quality));
+syncPrefsUI();
 
 window.__AKINA__ = {
   get state() {
@@ -1031,6 +1169,8 @@ window.__AKINA__ = {
       map: selectedMapId,
       car: selectedCarId,
       mode,
+      camMode,
+      reduceMotion,
       aiCount,
       rank: playerRank,
       quality,
