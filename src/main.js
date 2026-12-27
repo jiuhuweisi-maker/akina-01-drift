@@ -16,6 +16,7 @@ import {
 } from './world.js';
 import { CARS, getCarSpec, AI_LIGHT_POOL, loadCarPrototype, createCarRig } from './cars.js';
 import { AudioEngine } from './audio.js';
+import { encodeGhost, decodeGhost, readGhostFromUrl, buildGhostShareUrl, sampleGhostFrame, createHologramGhostMesh } from './ghost.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -63,7 +64,18 @@ rain.setQuality(quality);
 const effects = createEffects(scene);
 effects.setQuality(quality);
 const ghostLine = createGhostLine(scene);
+const ghostMesh = createHologramGhostMesh(scene);
 const audio = new AudioEngine();
+let activeGhost = readGhostFromUrl();
+let lastGhostCode = '';
+let ghostFrames = [];
+let ghostRecTimer = 0;
+if (activeGhost && MAPS[activeGhost.map]) {
+  selectedMapId = activeGhost.map;
+  setActiveMap(selectedMapId);
+  world.dispose();
+  world = createWorld(scene, renderer, selectedMapId, quality);
+}
 
 // 玩家车装配
 const playerCar = createCarRig(scene, { isAi: false });
@@ -355,6 +367,9 @@ function reset() {
   trailClock = 0;
   runTrace = [];
   traceTimer = 0;
+  ghostFrames = [];
+  ghostRecTimer = 0;
+  ghostMesh.visible = false;
   effects.clearSkids();
   s = 30;
   offset = mode === 'race' ? -2.2 : 0;
@@ -456,6 +471,9 @@ function showResult() {
   let isNewRecord = false;
   const rec = (records[selectedMapId] = records[selectedMapId] || { bestScore: 0, bestTime: 0, line: [] });
   if (mode === 'timeattack') {
+    if (ghostFrames.length >= 2) {
+      lastGhostCode = encodeGhost({ map: selectedMapId, car: selectedCarId, time: elapsed, score, frames: ghostFrames });
+    }
     if (selectedMapId === 'akina') {
       if (score > rec.bestScore) { rec.bestScore = Math.round(score); rec.line = runTrace.slice(0, 260); isNewRecord = true; }
     } else if (s >= getTrackLength() - 35) {
@@ -865,13 +883,39 @@ function updatePhysics(dt, isSlowMo = false) {
   }
   playerCar.updateTrails(tailHistory, { visible: speed > 40, boost, brake: brake > 0 || handbrake, drift: drifting });
 
-  // 记录最优轨迹线
+  // 记录最优轨迹线 & Ghost 关键帧（~4Hz）
   if (mode === 'timeattack' && !isSlowMo) {
     traceTimer += dt;
     if (traceTimer >= 0.28) {
       traceTimer = 0;
       runTrace.push({ s: Math.round(s * 10) / 10, off: Math.round(offset * 100) / 100 });
     }
+    ghostRecTimer += dt;
+    if (ghostRecTimer >= 0.25) {
+      ghostRecTimer = 0;
+      ghostFrames.push({ s, off: offset, yaw });
+    }
+  }
+
+  // 回放 3D 全息幽灵车
+  if (mode === 'timeattack' && activeGhost && activeGhost.map === selectedMapId && !isSlowMo) {
+    const gf = sampleGhostFrame(activeGhost.frames, elapsed, 0.25);
+    if (gf) {
+      const gp = roadAt(gf.s);
+      ghostMesh.position.set(gp.x + gp.rightX * gf.off, gp.y + 0.04, gp.z + gp.rightZ * gf.off);
+      ghostMesh.rotation.y = gf.yaw;
+      ghostMesh.visible = true;
+      const gd = $('ghostDelta');
+      if (gd) {
+        const diffSec = (gf.s - s) / Math.max(12, speed / 3.6);
+        gd.classList.remove('hidden');
+        gd.classList.toggle('behind', diffSec > 0.05);
+        gd.textContent = `GHOST ${diffSec > 0 ? '+' : ''}${diffSec.toFixed(1)}s`;
+      }
+    }
+  } else {
+    ghostMesh.visible = false;
+    $('ghostDelta')?.classList.add('hidden');
   }
 
   if (mode === 'race' && !isSlowMo) updateAiRacers(dt);
@@ -1336,6 +1380,26 @@ $('motionToggle')?.addEventListener('click', () => {
   reduceMotion = !reduceMotion;
   try { localStorage.setItem('akina01_reduce_motion', reduceMotion ? '1' : '0'); } catch {}
   syncPrefsUI();
+});
+$('copyGhostBtn')?.addEventListener('click', () => {
+  if (!lastGhostCode) { notify('暂无可分享的跑圈记录', true); return; }
+  const url = buildGhostShareUrl(lastGhostCode, selectedMapId, selectedCarId);
+  navigator.clipboard?.writeText(url).then(() => notify('已复制 Ghost 分享链接', true)).catch(() => {
+    window.prompt('复制此链接分享给好友单挑：', url);
+  });
+});
+$('importGhostBtn')?.addEventListener('click', () => {
+  const input = window.prompt('粘贴 Ghost 分享链接或挑战码：', '');
+  if (!input) return;
+  const g = decodeGhost(input);
+  if (!g) { notify('无效的 Ghost 挑战码', true); return; }
+  activeGhost = g;
+  if (MAPS[g.map] && g.map !== selectedMapId) {
+    selectedMapId = g.map;
+    document.querySelectorAll('[data-map]').forEach((b) => b.classList.toggle('selected', b.dataset.map === selectedMapId));
+    rebuildWorld();
+  }
+  notify(`已载入残影 (${g.car.toUpperCase()})`, true);
 });
 $('gimmickToggle')?.addEventListener('click', () => {
   gimmickEnabled = !gimmickEnabled;
