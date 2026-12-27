@@ -104,17 +104,19 @@ export class AudioEngine {
     if (!this.ctx || !this.master) return;
     const ctx = this.ctx;
     const t = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(isPerfect ? 1046 : 784, t);
-    osc.frequency.exponentialRampToValueAtTime(isPerfect ? 1568 : 1046, t + 0.08);
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(0.001, t);
-    g.gain.linearRampToValueAtTime(isPerfect ? 0.22 : 0.14, t + 0.008);
-    g.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
-    osc.connect(g).connect(this.master);
-    osc.start(t);
-    osc.stop(t + 0.18);
+    const notes = isPerfect ? [1046.5, 1318.5, 1568.0] : [784.0, 1046.5];
+    notes.forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      osc.type = i === 0 ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(freq, t + i * 0.02);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, t + i * 0.02);
+      g.gain.linearRampToValueAtTime((isPerfect ? 0.16 : 0.11) * (1 - i * 0.2), t + i * 0.02 + 0.008);
+      g.gain.exponentialRampToValueAtTime(0.001, t + i * 0.02 + 0.22);
+      osc.connect(g).connect(this.master);
+      osc.start(t + i * 0.02);
+      osc.stop(t + i * 0.02 + 0.24);
+    });
   }
 
   playBeatKick(isDownbeat = false) {
@@ -123,14 +125,29 @@ export class AudioEngine {
     const t = ctx.currentTime;
     const osc = ctx.createOscillator();
     osc.type = 'sine';
-    osc.frequency.setValueAtTime(isDownbeat ? 128 : 108, t);
+    osc.frequency.setValueAtTime(isDownbeat ? 132 : 112, t);
     osc.frequency.exponentialRampToValueAtTime(42, t + 0.14);
     const g = ctx.createGain();
-    g.gain.setValueAtTime(isDownbeat ? 0.2 : 0.14, t);
+    g.gain.setValueAtTime(isDownbeat ? 0.22 : 0.15, t);
     g.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
     osc.connect(g).connect(this.master);
     osc.start(t);
     osc.stop(t + 0.18);
+
+    // 柔和闭镲增强 128 BPM 律动清晰度
+    if (this.noiseBuffer) {
+      const hat = ctx.createBufferSource();
+      hat.buffer = this.noiseBuffer;
+      const hp = ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.value = 6200;
+      const hg = ctx.createGain();
+      hg.gain.setValueAtTime(0.06, t + this.beatPeriod * 0.5);
+      hg.gain.exponentialRampToValueAtTime(0.001, t + this.beatPeriod * 0.5 + 0.045);
+      hat.connect(hp).connect(hg).connect(this.master);
+      hat.start(t + this.beatPeriod * 0.5);
+      hat.stop(t + this.beatPeriod * 0.5 + 0.06);
+    }
   }
 
   setCarProfile(profile) {

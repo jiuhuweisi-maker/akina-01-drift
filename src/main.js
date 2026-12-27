@@ -70,6 +70,8 @@ const ghostMesh = createHologramGhostMesh(scene);
 const audio = new AudioEngine();
 let rhythmMode = false;
 let overdriveTimer = 0;
+let beatFovPunch = 0;
+let beatJudgeTimer = 0;
 let wasDriftingPrev = false;
 let beatJudgeCooldown = 0;
 let activeGhost = readGhostFromUrl();
@@ -535,6 +537,15 @@ function bankCombo() {
   if (combo > 0) { score += combo; bestCombo = Math.max(bestCombo, combo); combo = 0; multiplier = 1; }
 }
 
+function showBeatJudge(type) {
+  const el = $('beatJudge');
+  if (!el) return;
+  el.textContent = type === 'perfect' ? 'PERFECT BEAT' : 'GOOD BEAT';
+  el.className = `beat-judge show ${type}`;
+  beatJudgeTimer = 0.62;
+  beatFovPunch = reduceMotion ? 0 : (type === 'perfect' ? 4.8 : 2.6);
+}
+
 function notify(text, force = false) {
   const now = performance.now();
   if (!force && now - lastNotice < 950) return;
@@ -760,22 +771,24 @@ function updatePhysics(dt, isSlowMo = false) {
     // 卡拍漂移判定（新起漂或钟摆反打瞬间踩中 128 BPM 鼓点）
     if (rhythmMode && beatJudgeCooldown <= 0 && (!wasDriftingPrev || isTransition)) {
       const deltaMs = audio.getBeatDeltaMs();
-      if (deltaMs <= 135) {
-        beatJudgeCooldown = 0.4;
-        overdriveTimer = 1.25;
-        speed = Math.min(maxSpdEff + 16, speed + 18);
-        boostEnergy = Math.min(1, boostEnergy + 0.24);
+      if (deltaMs <= 140) {
+        beatJudgeCooldown = 0.36;
+        overdriveTimer = 1.35;
+        speed = Math.min(maxSpdEff + 20, speed + 20);
+        boostEnergy = Math.min(1, boostEnergy + 0.26);
         combo += 520 * multiplier;
         audio.playBeatConfirm(true);
-        notify('PERFECT BEAT  //  卡拍弹射', true);
-      } else if (deltaMs <= 220) {
-        beatJudgeCooldown = 0.4;
-        overdriveTimer = 0.65;
-        speed = Math.min(maxSpdEff + 8, speed + 9);
-        boostEnergy = Math.min(1, boostEnergy + 0.12);
+        showBeatJudge('perfect');
+        notify('PERFECT BEAT  //  卡拍弹射 +20', true);
+      } else if (deltaMs <= 230) {
+        beatJudgeCooldown = 0.36;
+        overdriveTimer = 0.72;
+        speed = Math.min(maxSpdEff + 10, speed + 10);
+        boostEnergy = Math.min(1, boostEnergy + 0.14);
         combo += 240 * multiplier;
         audio.playBeatConfirm(false);
-        notify('GREAT BEAT  //  节拍加速');
+        showBeatJudge('good');
+        notify('GOOD BEAT  //  节拍加速');
       }
     }
     lastDriftDir = dir;
@@ -1235,7 +1248,7 @@ function updateCamera(dt, t, renderS, renderOffset, renderYaw) {
   camRoll = THREE.MathUtils.lerp(camRoll, targetRoll, expAlpha(5.2, dt));
   if (Math.abs(camRoll) > 0.0002) camera.rotateZ(camRoll);
 
-  const baseFov = (mobile ? (isNear ? 78 : 80) : (isNear ? 66 : 70)) + (selectedMapId === 'akina' && mode === 'timeattack' && remaining <= 10 ? 2 : 0);
+  const baseFov = (mobile ? (isNear ? 78 : 80) : (isNear ? 66 : 70)) + (selectedMapId === 'akina' && mode === 'timeattack' && remaining <= 10 ? 2 : 0) + beatFovPunch;
   camera.fov = THREE.MathUtils.lerp(camera.fov, Math.min(92, baseFov + Math.max(0, speed - 75) * 0.08 + (isBoosting ? 4.2 : 0)), expAlpha(3.0, dt));
   camera.updateProjectionMatrix();
 }
@@ -1328,14 +1341,29 @@ function frame(now) {
   // 3) 全部车辆姿态完成后，最后更新相机
   const targetExposure = blindAttack && state === 'playing' ? 0.88 : 1.22;
   renderer.toneMappingExposure = THREE.MathUtils.lerp(renderer.toneMappingExposure, targetExposure, expAlpha(5.5, dt));
+  if (beatJudgeTimer > 0) {
+    beatJudgeTimer = Math.max(0, beatJudgeTimer - dt);
+    if (beatJudgeTimer <= 0) $('beatJudge')?.classList.remove('show');
+  }
+  beatFovPunch = THREE.MathUtils.lerp(beatFovPunch, 0, expAlpha(7.5, dt));
+
   if (rhythmMode) {
     const phase = audio.getBeatPhase();
     beatGates.pulse(phase);
-    const bc = $('beatCursor');
-    if (bc) {
-      const hit = Math.pow(Math.max(0, 1 - Math.min(phase, 1 - phase) * 5.0), 2);
-      bc.style.opacity = `${0.18 + hit * 0.82}`;
-      bc.style.transform = `scaleX(${0.35 + hit * 0.65})`;
+    const hit = Math.pow(Math.max(0, 1 - Math.min(phase, 1 - phase) * 4.6), 2);
+    const strip = $('beatStrip');
+    if (strip) strip.classList.toggle('hit', hit > 0.35);
+    // 左右向心双游标向中央准星汇合
+    const p1 = phase * 50; // 0 -> 50%
+    const p2 = ((phase + 0.5) % 1) * 50;
+    const l1 = $('beatL1'), r1 = $('beatR1'), l2 = $('beatL2'), r2 = $('beatR2');
+    if (l1 && r1 && l2 && r2) {
+      l1.style.left = `${p1}%`;
+      r1.style.right = `${p1}%`;
+      l2.style.left = `${p2}%`;
+      r2.style.right = `${p2}%`;
+      l1.style.opacity = r1.style.opacity = `${0.35 + (p1 / 50) * 0.65}`;
+      l2.style.opacity = r2.style.opacity = `${0.25 + (p2 / 50) * 0.55}`;
     }
   }
   updateCamera(dt, t, renderS, renderOffset, renderYaw);
@@ -1432,12 +1460,48 @@ $('motionToggle')?.addEventListener('click', () => {
   try { localStorage.setItem('akina01_reduce_motion', reduceMotion ? '1' : '0'); } catch {}
   syncPrefsUI();
 });
-$('copyGhostBtn')?.addEventListener('click', () => {
+/** 三级降级安全复制（兼容 HTTP 非安全源如 http://198.18.0.1:4173） */
+async function copyTextSafe(text) {
+  // 1. 仅在安全上下文优先使用 Clipboard API
+  if (window.isSecureContext && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return 'clipboard';
+    } catch {}
+  }
+  // 2. 自动降级到隐藏 textarea + document.execCommand('copy')
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;pointer-events:none';
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    ta.setSelectionRange(0, text.length);
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    if (ok) return 'execCommand';
+  } catch {}
+  // 3. 兜底弹出带自动全选的输入框提示用户 Ctrl+C
+  const modal = $('copyModal');
+  const inp = $('copyModalInput');
+  if (modal && inp) {
+    inp.value = text;
+    modal.classList.remove('hidden');
+    requestAnimationFrame(() => { inp.focus(); inp.select(); });
+  }
+  return 'manual';
+}
+
+$('copyModalClose')?.addEventListener('click', () => $('copyModal')?.classList.add('hidden'));
+
+$('copyGhostBtn')?.addEventListener('click', async () => {
   if (!lastGhostCode) { notify('暂无可分享的跑圈记录', true); return; }
   const url = buildGhostShareUrl(lastGhostCode, selectedMapId, selectedCarId);
-  navigator.clipboard?.writeText(url).then(() => notify('已复制 Ghost 分享链接', true)).catch(() => {
-    window.prompt('复制此链接分享给好友单挑：', url);
-  });
+  const via = await copyTextSafe(url);
+  if (via === 'manual') notify('请按 Ctrl+C 复制分享链接', true);
+  else notify('已复制 Ghost 分享链接', true);
 });
 $('importGhostBtn')?.addEventListener('click', () => {
   const input = window.prompt('粘贴 Ghost 分享链接或挑战码：', '');

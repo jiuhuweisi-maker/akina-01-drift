@@ -366,8 +366,9 @@ function buildNormalizedModel(gltfScene, spec) {
   wrapper.updateMatrixWorld(true);
   const finalBox = new THREE.Box3().setFromObject(wrapper);
 
-  // 尝试识别独立轮子节点并包裹 steerPivot/spinPivot
-  const wheelPivots = attachWheelPivots(source, spec.id);
+  // 在单位尺度 wrapper 顶层按真实包围盒中心创建 4 象限轮轴枢轴（彻底规避 FBX 0.01 缩比祖先节点 attach 丢失/偏移）
+  wrapper.updateMatrixWorld(true);
+  const wheelPivots = attachWheelPivots(wrapper, source, spec.id);
 
   // 收集车身边界数据用于贴合灯光与流光带
   const bounds = {
@@ -386,65 +387,70 @@ function buildNormalizedModel(gltfScene, spec) {
   return wrapper;
 }
 
-/** 识别独立轮子网格并安全包裹旋转枢轴（不支持独立轮子的合并车型自动跳过） */
-function attachWheelPivots(source, carId) {
+/** 在单位尺度的顶层 wrapper 下按 4 象限真实包围盒中心安全建立 wheel_pivot_FL/FR/RL/RR */
+function attachWheelPivots(wrapper, source, carId) {
   const candidates = [];
   if (carId === 'rx7') {
     source.traverse((o) => {
-      if (['FL', 'FR', 'RL', 'RR'].includes(o.name)) {
-        candidates.push({ obj: o, front: o.name.startsWith('F') });
-      }
+      if (['FL', 'FR', 'RL', 'RR'].includes(o.name)) candidates.push(o);
     });
   } else if (carId === 'model3') {
     source.traverse((o) => {
-      if (/^Wheel_Pinwheel_No_Cap_\d+$/.test(o.name)) {
-        const b = new THREE.Box3().setFromObject(o);
-        const ctr = b.getCenter(new THREE.Vector3());
-        candidates.push({ obj: o, front: ctr.z < 0 });
+      if (/^Wheel_Pinwheel_No_Cap_\d+$/.test(o.name) || /^Rotor_Std_[FR]_[LR][FR]_\d+$/.test(o.name)) {
+        candidates.push(o);
       }
     });
   } else if (carId === 'c63-dtm') {
-    // 尝试匹配独立的 WHEEL / TYRE 组（若仅存在合并节点则跳过）
-    const seen = new Set();
     source.traverse((o) => {
-      if (o.isMesh && /LOD_A_(WHEEL|TYRE)_mm_/i.test(o.name) && !seen.has(o)) {
-        seen.add(o);
+      if (o.isMesh && /WHEEL|TYRE|ROTOR/i.test(o.name) && !/STEERING/i.test(o.name)) {
+        candidates.push(o);
       }
     });
-    if (seen.size >= 4 && seen.size <= 16) {
-      for (const o of seen) {
-        const b = new THREE.Box3().setFromObject(o);
-        const ctr = b.getCenter(new THREE.Vector3());
-        if (b.getSize(new THREE.Vector3()).length() < 0.025) continue;
-        candidates.push({ obj: o, front: ctr.z > 0 });
-      }
-    }
+  }
+
+  if (!candidates.length) return [];
+
+  wrapper.updateMatrixWorld(true);
+  const buckets = { FL: [], FR: [], RL: [], RR: [] };
+  const tmpBox = new THREE.Box3();
+  const tmpCtr = new THREE.Vector3();
+
+  for (const obj of candidates) {
+    tmpBox.setFromObject(obj);
+    if (tmpBox.isEmpty()) continue;
+    tmpBox.getCenter(tmpCtr);
+    const localCtr = wrapper.worldToLocal(tmpCtr.clone());
+    const key = `${localCtr.z < 0 ? 'F' : 'R'}${localCtr.x < 0 ? 'L' : 'R'}`;
+    buckets[key].push(obj);
   }
 
   const pivots = [];
-  if (!candidates.length) return pivots;
+  for (const key of ['FL', 'FR', 'RL', 'RR']) {
+    const objs = buckets[key];
+    if (!objs.length) continue;
 
-  source.updateMatrixWorld(true);
-  for (const item of candidates) {
-    const obj = item.obj;
-    const parent = obj.parent;
-    if (!parent) continue;
-
-    // 用包围盒中心计算局部旋转枢轴，避免绕车体原点公转
-    const worldBox = new THREE.Box3().setFromObject(obj);
-    const worldCenter = worldBox.getCenter(new THREE.Vector3());
-    const localCenter = parent.worldToLocal(worldCenter.clone());
+    const merged = new THREE.Box3();
+    for (const o of objs) merged.expandByObject(o);
+    if (merged.isEmpty()) continue;
+    const worldCenter = merged.getCenter(new THREE.Vector3());
+    const localCenter = wrapper.worldToLocal(worldCenter.clone());
 
     const steerPivot = new THREE.Group();
+    steerPivot.name = `wheel_pivot_${key}`;
+    steerPivot.userData.wheelFront = key.startsWith('F');
     steerPivot.position.copy(localCenter);
+
     const spinPivot = new THREE.Group();
+    spinPivot.name = `wheel_spin_${key}`;
     steerPivot.add(spinPivot);
 
-    parent.add(steerPivot);
-    steerPivot.updateMatrixWorld(true);
-    spinPivot.attach(obj);
+    wrapper.add(steerPivot);
+    wrapper.updateMatrixWorld(true);
+    for (const o of objs) {
+      spinPivot.attach(o);
+    }
 
-    pivots.push({ steerPivot, spinPivot, front: item.front });
+    pivots.push({ steerPivot, spinPivot, front: key.startsWith('F') });
   }
   return pivots;
 }
@@ -501,24 +507,20 @@ function cloneFromPrototype(proto, isAi = false) {
     });
   }
 
-  // 在克隆树中重新匹配对应名称/结构的枢轴（仅限直接带有 wheelPivots 的原型）
-  if (proto.userData.wheelPivots?.length) {
-    clone.traverse((o) => {
-      if (o.isGroup && o.children.length === 1 && o.children[0].isGroup) {
-        const srcMatch = proto.userData.wheelPivots.find(
-          (wp) =>
-            wp.steerPivot.position.distanceToSquared(o.position) < 0.0004
-        );
-        if (srcMatch) {
-          wheelPivots.push({
-            steerPivot: o,
-            spinPivot: o.children[0],
-            front: srcMatch.front,
-          });
-        }
+  // 严格按唯一命名匹配 wheel_pivot_FL/FR/RL/RR 与 wheel_spin_*（杜绝坐标错配）
+  clone.traverse((o) => {
+    if (o.name && o.name.startsWith('wheel_pivot_')) {
+      const key = o.name.slice('wheel_pivot_'.length);
+      const spin = o.children.find((ch) => ch.name === `wheel_spin_${key}`) || o.children[0];
+      if (spin) {
+        wheelPivots.push({
+          steerPivot: o,
+          spinPivot: spin,
+          front: key.startsWith('F'),
+        });
       }
-    });
-  }
+    }
+  });
 
   clone.userData = {
     bounds: { ...proto.userData.bounds },
@@ -805,7 +807,8 @@ export function createCarRig(scene, { isAi = false, aiTint = 0x9ab5c5 } = {}) {
 
   function updateWheels(speedKmh, steeringRad, dt) {
     if (!wheelPivots.length) return;
-    const spinDelta = speedKmh * dt * 0.045;
+    // 车辆朝 -Z 行驶，向前滚动对应绕 X 轴负方向旋转
+    const spinDelta = -speedKmh * dt * 0.048;
     for (let i = 0; i < wheelPivots.length; i++) {
       const wp = wheelPivots[i];
       wp.spinPivot.rotation.x += spinDelta;

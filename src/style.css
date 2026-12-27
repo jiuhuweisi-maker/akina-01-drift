@@ -35,7 +35,16 @@ canvas{display:block}
 .touch-mini-row{display:flex;gap:6px;align-items:center}
 .cond-blind{color:#ff5e9a;font-weight:800}
 .control-hint{position:absolute;left:32px;bottom:34px;font-size:12px;color:#a9bbc4;letter-spacing:.1em}
-.toast{position:absolute;top:28%;left:50%;transform:translate(-50%,-50%);font-size:28px;font-weight:800;letter-spacing:.14em;color:#ffb795;opacity:0;transition:opacity .25s;white-space:nowrap}.toast.show{opacity:1}
+.toast{position:fixed;top:24%;left:50%;transform:translate(-50%,-50%);z-index:40;font-size:26px;font-weight:800;letter-spacing:.14em;color:#ffd0b0;text-shadow:0 2px 18px #000d;pointer-events:none;opacity:0;transition:opacity .22s;white-space:nowrap}.toast.show{opacity:1}
+.copy-modal{position:fixed;inset:0;z-index:50;background:#040a14bb;display:flex;align-items:center;justify-content:center;backdrop-filter:blur(3px)}
+.copy-modal-card{width:min(92vw,440px);background:#0b1a29;border:1px solid #66e6ff88;padding:18px;display:flex;flex-direction:column;gap:10px}
+.copy-modal-card b{font-size:16px;letter-spacing:.1em;color:#eef9ff}
+.copy-modal-card small{font-size:11px;color:#9fc0d2}
+.copy-modal-card input{width:100%;padding:8px 10px;background:#050f1a;border:1px solid #7ca8c066;color:#7ef4ff;font-family:monospace;font-size:12px}
+.beat-judge{position:fixed;top:36%;left:50%;transform:translate(-50%,-50%) scale(.75);z-index:35;font-size:38px;font-weight:900;letter-spacing:.16em;pointer-events:none;opacity:0;transition:opacity .12s,transform .18s cubic-bezier(.2,1.4,.4,1);text-shadow:0 0 24px currentColor,0 3px 16px #000c}
+.beat-judge.show{opacity:1;transform:translate(-50%,-50%) scale(1.06)}
+.beat-judge.perfect{color:#ffd86b}
+.beat-judge.good{color:#5ef2ff}
 
 .perf-hud{position:fixed;left:50%;top:54px;transform:translateX(-50%);z-index:25;padding:4px 10px;background:#071320d9;border:1px solid #7eb8d066;color:#9de8ff;font-family:monospace;font-size:11px;letter-spacing:.05em;pointer-events:none;white-space:nowrap}
 
@@ -91,9 +100,12 @@ canvas{display:block}
 .touch-right .boost{border-color:#77deff;color:#85defa}
 #touch button.pressed{background:#ff8e6f;color:#08111c}
 
-.beat-strip{position:absolute;bottom:14px;left:50%;transform:translateX(-50%);width:180px;height:6px;background:#0a1929cc;border:1px solid #66f0ff66;display:flex;align-items:center;justify-content:center}
-.beat-strip i{position:absolute;inset:0;background:linear-gradient(90deg,transparent,#5ef2ff,#ff4ea8,transparent);opacity:.2;transform-origin:center}
-.beat-strip span{position:relative;font-size:9px;letter-spacing:.22em;font-weight:800;color:#d6f8ff;text-shadow:0 0 6px #000}
+.beat-strip{position:absolute;bottom:16px;left:50%;transform:translateX(-50%);width:min(82vw,320px);height:16px;background:#061220d9;border:1px solid #66f0ff66;border-radius:999px;display:flex;align-items:center;justify-content:center;overflow:hidden}
+.beat-target{position:absolute;left:50%;top:0;bottom:0;width:4px;transform:translateX(-50%);background:#fff;box-shadow:0 0 12px #5ef2ff,0 0 20px #ff4ea8}
+.beat-strip.hit .beat-target{background:#ffd86b;box-shadow:0 0 18px #ffd86b,0 0 28px #ff54a8}
+.beat-tick{position:absolute;top:2px;bottom:2px;width:5px;border-radius:3px;background:#5ef2ff;box-shadow:0 0 10px #5ef2ff}
+.beat-tick.r{background:#ff54a8;box-shadow:0 0 10px #ff54a8}
+.beat-strip span{position:relative;z-index:2;font-size:9px;letter-spacing:.2em;font-weight:900;color:#eafaff;text-shadow:0 0 6px #000}
 .ghost-delta{margin-top:6px;font-size:12px;font-weight:800;letter-spacing:.14em;color:#66f2ff}.ghost-delta.behind{color:#ff7e70}
 .gimmick-hud{display:flex;align-items:center;gap:7px;margin-top:10px;width:210px;font-size:10px;letter-spacing:.12em;font-weight:800;color:#d6edf8}
 .gimmick-hud .gimmick-bar{flex:1;height:5px;background:#7292a444;overflow:hidden}
