@@ -3,7 +3,7 @@ import * as THREE from 'three';
 export const TRACK_LENGTH = 1650;
 export const ROAD_HALF = 6.25;
 const UP = new THREE.Vector3(0, 1, 0);
-const asphalt = new THREE.MeshStandardMaterial({ color: 0x344854, roughness: .29, metalness: .2, emissive: 0x172733, emissiveIntensity: .27, side: THREE.DoubleSide });
+const asphalt = new THREE.MeshPhongMaterial({ color: 0x344854, specular: 0x658a9e, shininess: 75, side: THREE.DoubleSide });
 const shoulder = new THREE.MeshBasicMaterial({ color: 0x283743, side: THREE.DoubleSide });
 const rock = new THREE.MeshBasicMaterial({ color: 0x13252e });
 const railMat = new THREE.MeshBasicMaterial({ color: 0x7598ae });
@@ -103,21 +103,27 @@ let glowMap;
 function glowTexture(){if(glowMap)return glowMap;const canvas=document.createElement('canvas');canvas.width=canvas.height=64;const c=canvas.getContext('2d');const grad=c.createRadialGradient(32,32,1,32,32,32);grad.addColorStop(0,'rgba(255,255,255,.8)');grad.addColorStop(.15,'rgba(255,228,185,.45)');grad.addColorStop(1,'rgba(255,170,80,0)');c.fillStyle=grad;c.fillRect(0,0,64,64);glowMap=new THREE.CanvasTexture(canvas);return glowMap;}
 function vegetation(scene) {
   const trunkGeo=new THREE.CylinderGeometry(.1,.2,1,5),leafGeo=new THREE.ConeGeometry(1,3.8,5);
-  const trunks=new THREE.InstancedMesh(trunkGeo,darkMetal,1100);
-  const foliageA=new THREE.InstancedMesh(leafGeo,pineA,1100),foliageB=new THREE.InstancedMesh(leafGeo,pineB,1100);
-  let a=0,b=0,ti=0;const obj=new THREE.Object3D();
-  for(let s=5;s<TRACK_LENGTH;s+=4.3){for(const side of [-1,1]){
-    if(rnd()<.35)continue;
-    const distance=10+rnd()*35, p=roadPos(s+(rnd()-.5)*5,side*distance,-.35);
-    const size=.8+rnd()*1.7; obj.position.copy(p);obj.position.y+=.5*size;obj.scale.set(size,size,size);obj.rotation.set(0,rnd()*6,0);obj.updateMatrix();trunks.setMatrixAt(ti++,obj.matrix);
-    obj.position.y+=2.15*size;obj.updateMatrix();if(rnd()>.48)foliageA.setMatrixAt(a++,obj.matrix);else foliageB.setMatrixAt(b++,obj.matrix);
-  }}
-  trunks.count=ti;foliageA.count=a;foliageB.count=b;scene.add(trunks,foliageA,foliageB);
-  const mountains=new THREE.Group();const hillGeo=new THREE.ConeGeometry(1,1,6);
+  const obj=new THREE.Object3D();
+  // Small instanced batches let the frustum reject whole stretches of forest.
+  for(let chunkStart=0;chunkStart<TRACK_LENGTH;chunkStart+=110){
+    const trunks=new THREE.InstancedMesh(trunkGeo,darkMetal,70);
+    const foliageA=new THREE.InstancedMesh(leafGeo,pineA,70),foliageB=new THREE.InstancedMesh(leafGeo,pineB,70);
+    let a=0,b=0,ti=0;
+    for(let s=chunkStart+5;s<Math.min(TRACK_LENGTH,chunkStart+110);s+=4.3)for(const side of [-1,1]){
+      if(rnd()<.35)continue;
+      const distance=10+rnd()*35,p=roadPos(s+(rnd()-.5)*5,side*distance,-.35);
+      const size=.8+rnd()*1.7;obj.position.copy(p);obj.position.y+=.5*size;obj.scale.set(size,size,size);obj.rotation.set(0,rnd()*6,0);obj.updateMatrix();trunks.setMatrixAt(ti++,obj.matrix);
+      obj.position.y+=2.15*size;obj.updateMatrix();if(rnd()>.48)foliageA.setMatrixAt(a++,obj.matrix);else foliageB.setMatrixAt(b++,obj.matrix);
+    }
+    trunks.count=ti;foliageA.count=a;foliageB.count=b;
+    trunks.computeBoundingSphere();foliageA.computeBoundingSphere();foliageB.computeBoundingSphere();
+    scene.add(trunks,foliageA,foliageB);
+  }
+  const hillGeo=new THREE.ConeGeometry(1,1,6);
   for(let s=0;s<TRACK_LENGTH;s+=68)for(const side of [-1,1]){
-    const m=new THREE.Mesh(hillGeo,rock);const w=30+rnd()*45,h=22+rnd()*46;
-    m.scale.set(w,h,w*.85);m.position.copy(roadPos(s,side*(52+rnd()*20),-3+h*.22));m.rotation.y=rnd()*3;mountains.add(m);
-  }scene.add(mountains);
+    const m=new THREE.Mesh(hillGeo,rock),w=30+rnd()*45,h=22+rnd()*46;
+    m.scale.set(w,h,w*.85);m.position.copy(roadPos(s,side*(52+rnd()*20),-3+h*.22));m.rotation.y=rnd()*3;scene.add(m);
+  }
 }
 function roadMarks(scene){
   roadRibbon(scene,-9.2,-6.5,shoulder,-.13,5);roadRibbon(scene,6.5,9.2,shoulder,-.13,5);

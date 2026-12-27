@@ -6,7 +6,7 @@ import { AudioEngine } from './audio.js';
 const $=id=>document.getElementById(id);
 const scene=new THREE.Scene();const camera=new THREE.PerspectiveCamera(72,innerWidth/innerHeight,.1,230);
 const renderer=new THREE.WebGLRenderer({antialias:false,powerPreference:'high-performance'});
-renderer.setPixelRatio(Math.min(devicePixelRatio,.55));renderer.setSize(innerWidth,innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio,.6));renderer.setSize(innerWidth,innerHeight);
 renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.28;
 $('game').appendChild(renderer.domElement);
 const world=createWorld(scene),car=createCar(scene),rain=createRain(scene,camera),effects=createEffects(scene),audio=new AudioEngine();
@@ -99,11 +99,12 @@ function drawMap(){ctx.clearRect(0,0,190,116);const center=roadAt(s),angle=-cent
   ctx.lineCap='round';ctx.lineJoin='round';ctx.strokeStyle='rgba(110,145,157,.38)';ctx.lineWidth=13;ctx.beginPath();points.forEach(([x,y],i)=>i?ctx.lineTo(x,y):ctx.moveTo(x,y));ctx.stroke();ctx.strokeStyle='#c8d9dc';ctx.lineWidth=2;ctx.stroke();ctx.fillStyle='#ff8367';ctx.beginPath();ctx.arc(95+offset*.76,85,5,0,Math.PI*2);ctx.fill();ctx.fillStyle='rgba(238,246,248,.45)';ctx.font='10px Barlow Condensed';ctx.fillText('↓ YOU',109,89);
 }
 function updateCamera(dt,t){const p=car.root.position,angle=yaw;
-  desiredCamera.set(p.x+Math.sin(angle)*10.5,p.y+4.4,p.z+Math.cos(angle)*10.5);
+  const mobile=innerWidth<700;const follow=mobile?15:10.5;
+  desiredCamera.set(p.x+Math.sin(angle)*follow,p.y+(mobile?5.3:4.4),p.z+Math.cos(angle)*follow);
   camera.position.lerp(desiredCamera,1-Math.exp(-4.3*dt));
-  lookTarget.set(p.x-Math.sin(angle)*14,p.y+1.35,p.z-Math.cos(angle)*14);
+  lookTarget.set(p.x-Math.sin(angle)*(mobile?8:14),p.y+1.35,p.z-Math.cos(angle)*(mobile?8:14));
   if(shake>0){camera.position.x+=(Math.sin(t*91)*shake*.12);camera.position.y+=Math.cos(t*107)*shake*.07;shake=Math.max(0,shake-dt);}
-  camera.lookAt(lookTarget);camera.fov=THREE.MathUtils.damp(camera.fov,72+Math.max(0,speed-105)*.07,2,dt);camera.updateProjectionMatrix();}
+  camera.lookAt(lookTarget);camera.fov=THREE.MathUtils.damp(camera.fov,(mobile?86:72)+Math.max(0,speed-105)*.07,2,dt);camera.updateProjectionMatrix();}
 function frame(now){requestAnimationFrame(frame);const realDt=Math.min((now-last)/1000,2),dt=Math.min(realDt,.05);last=now;const t=now/1000;
   if(state==='playing'){elapsed+=realDt;const steps=Math.max(1,Math.ceil(realDt/.05));for(let i=0;i<steps&&state==='playing';i++)updatePhysics(realDt/steps);if(state==='playing')updateHUD(Math.abs(Math.atan2(lateral,Math.max(3,speed/3.6)))*180/Math.PI,speed<35?1:speed<65?2:speed<100?3:speed<145?4:5,comboHold>0);}
   else if(state==='menu'){const p=roadAt(s);car.root.position.set(p.x,p.y+.035,p.z);car.root.rotation.y=p.heading;car.shell.rotation.z=Math.sin(t*.8)*.008;}
@@ -111,7 +112,7 @@ function frame(now){requestAnimationFrame(frame);const realDt=Math.min((now-last
   if(lastNotice&&now-lastNotice>1450)$('toast').classList.remove('show');
   renderer.render(scene,camera);
 }
-function resize(){camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);renderer.setPixelRatio(Math.min(devicePixelRatio,.55));if(state==='playing')$('touch').classList.toggle('hidden',!isTouch());}
+function resize(){camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);renderer.setPixelRatio(Math.min(devicePixelRatio,.6));if(state==='playing')$('touch').classList.toggle('hidden',!isTouch());}
 window.addEventListener('resize',resize);
 window.addEventListener('keydown',e=>{if(['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code))e.preventDefault();keys.add(e.code);if(e.code==='Escape'||e.code==='KeyP')pause();if(e.code==='Enter'&&state==='menu')start();if(e.code==='Enter'&&state==='result')start();});
 window.addEventListener('keyup',e=>keys.delete(e.code));window.addEventListener('blur',()=>{keys.clear();touch.clear();if(state==='playing')pause();});
