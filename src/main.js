@@ -1153,11 +1153,11 @@ function updateCamera(dt, t, renderS, renderOffset, renderYaw) {
     return;
   }
 
-  // 引擎盖/车头视角（自动贴合当前车包围盒前机盖高度，水平极稳）
+  // 引擎盖/车头视角（自动贴合当前车包围盒前机盖高度，水平极稳且避开 A 柱穿模）
   if (camMode === 'hood') {
     const b = playerCar.bounds;
-    const hoodY = Math.max(0.85, b.maxY * 0.84);
-    const hoodZ = Math.min(-0.4, b.minZ * 0.26);
+    const hoodY = Math.max(1.02, b.maxY * 0.94);
+    const hoodZ = Math.min(-0.65, b.minZ * 0.42);
     desiredCamera.set(
       p.x + Math.sin(renderYaw) * hoodZ,
       p.y + hoodY,

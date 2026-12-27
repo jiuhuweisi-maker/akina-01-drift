@@ -30,14 +30,14 @@ canvas{display:block}
 .speed{position:absolute;right:32px;bottom:34px;width:248px}.speed-line{display:flex;justify-content:flex-end;align-items:flex-end;gap:10px}.speed-line>span{font-size:96px;font-weight:800;line-height:.8;letter-spacing:-.04em}.speed-line>div{display:flex;flex-direction:column;gap:6px}.speed-line b{font-size:18px;color:#ff846b}.speed-line small{font-size:13px;white-space:nowrap}.speed-line small span{font-size:24px}
 .tach{margin:14px 0 6px;height:5px;background:repeating-linear-gradient(90deg,#84969e88 0 12px,transparent 12px 16px)}.tach div{height:100%;width:0;background:linear-gradient(90deg,#d8e6e8,#ff8766)}.tach div.redline{background:linear-gradient(90deg,#ffb866,#ff384f);box-shadow:0 0 12px #ff384f}
 .boost-row{display:flex;align-items:center;gap:8px;margin:6px 0 7px;font-size:10px;letter-spacing:.18em;color:#7edbff;font-weight:700}.boost-bar{flex:1;height:4px;background:#7292a444}.boost-bar i{display:block;height:100%;width:100%;background:linear-gradient(90deg,#3da8d8,#8ae8ff)}.boost-bar i.active{background:linear-gradient(90deg,#a6f0ff,#fff);box-shadow:0 0 14px #72e2ff}
-.speed-footer{display:flex;justify-content:space-between;font-size:11px;color:#9eafb6;letter-spacing:.16em}
+.speed-footer{display:flex;justify-content:space-between;gap:8px;font-size:11px;color:#9eafb6;letter-spacing:.14em;white-space:nowrap}
 .cond-gutter{color:#7ee4ff;font-weight:700}.cond-boost{color:#9bf2ff;font-weight:700}.cond-scrape{color:#ffae63;font-weight:700}.cond-tunnel{color:#ffc982;font-weight:700}.flash-fx{position:fixed;inset:0;pointer-events:none;z-index:8;background:#e8f7ff;opacity:0;transition:opacity .28s ease-out}.flash-fx.active{opacity:.42;transition:none}
 .touch-mini-row{display:flex;gap:6px;align-items:center}
 .cond-blind{color:#ff5e9a;font-weight:800}
 .control-hint{position:absolute;left:32px;bottom:34px;font-size:12px;color:#a9bbc4;letter-spacing:.1em}
 .toast{position:absolute;top:28%;left:50%;transform:translate(-50%,-50%);font-size:28px;font-weight:800;letter-spacing:.14em;color:#ffb795;opacity:0;transition:opacity .25s;white-space:nowrap}.toast.show{opacity:1}
 
-.perf-hud{position:fixed;left:50%;top:12px;transform:translateX(-50%);z-index:25;padding:4px 10px;background:#071320d9;border:1px solid #7eb8d066;color:#9de8ff;font-family:monospace;font-size:11px;letter-spacing:.05em;pointer-events:none;white-space:nowrap}
+.perf-hud{position:fixed;left:50%;top:54px;transform:translateX(-50%);z-index:25;padding:4px 10px;background:#071320d9;border:1px solid #7eb8d066;color:#9de8ff;font-family:monospace;font-size:11px;letter-spacing:.05em;pointer-events:none;white-space:nowrap}
 
 /* 菜单：左精简控制台 + 右上车型卡 + 底部横向车库条，不遮挡中央 3D 实车 */
 .overlay{position:fixed;inset:0;z-index:10;background:linear-gradient(90deg,#050e19dd 0%,#050e1999 36%,transparent 65%)}
