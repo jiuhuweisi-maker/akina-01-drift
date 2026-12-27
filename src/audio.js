@@ -80,6 +80,57 @@ export class AudioEngine {
     this.scrapeCooldown = 0;
     this.lastUpdateT = 0;
     this.pulsePhase = 0;
+    this.rhythmMode = false;
+    this.lastBeatIndex = -1;
+    this.beatPeriod = 60 / 128; // 128 BPM
+  }
+
+  setRhythmMode(enabled) {
+    this.rhythmMode = !!enabled;
+  }
+
+  getBeatPhase() {
+    const t = this.ctx ? this.ctx.currentTime : performance.now() / 1000;
+    return (t / this.beatPeriod) % 1;
+  }
+
+  getBeatDeltaMs() {
+    const phase = this.getBeatPhase();
+    const dist = Math.min(phase, 1 - phase);
+    return dist * this.beatPeriod * 1000;
+  }
+
+  playBeatConfirm(isPerfect = true) {
+    if (!this.ctx || !this.master) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(isPerfect ? 1046 : 784, t);
+    osc.frequency.exponentialRampToValueAtTime(isPerfect ? 1568 : 1046, t + 0.08);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.linearRampToValueAtTime(isPerfect ? 0.22 : 0.14, t + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
+    osc.connect(g).connect(this.master);
+    osc.start(t);
+    osc.stop(t + 0.18);
+  }
+
+  playBeatKick(isDownbeat = false) {
+    if (!this.ctx || !this.master) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(isDownbeat ? 128 : 108, t);
+    osc.frequency.exponentialRampToValueAtTime(42, t + 0.14);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(isDownbeat ? 0.2 : 0.14, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
+    osc.connect(g).connect(this.master);
+    osc.start(t);
+    osc.stop(t + 0.18);
   }
 
   setCarProfile(profile) {
@@ -291,7 +342,15 @@ export class AudioEngine {
       this.windFilter.Q.setTargetAtTime(inTunnel ? 1.5 : 0.65, t, 0.16);
     }
 
-    if (playing && comboMul >= 2.2) {
+    if (playing && this.rhythmMode) {
+      const idx = Math.floor(t / this.beatPeriod);
+      if (idx !== this.lastBeatIndex) {
+        this.lastBeatIndex = idx;
+        this.playBeatKick(idx % 4 === 0);
+      }
+    }
+
+    if (playing && (comboMul >= 2.2 || this.rhythmMode)) {
       const bpm = 128;
       this.pulsePhase = (t * (bpm / 60)) % 1;
       const env = Math.pow(Math.max(0, 1 - this.pulsePhase * 2.2), 2);

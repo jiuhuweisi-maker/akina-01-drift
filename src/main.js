@@ -10,6 +10,7 @@ import {
   createRain,
   createEffects,
   createGhostLine,
+  createBeatGates,
   roadAt,
   roadPos,
   isInTunnel,
@@ -64,8 +65,13 @@ rain.setQuality(quality);
 const effects = createEffects(scene);
 effects.setQuality(quality);
 const ghostLine = createGhostLine(scene);
+const beatGates = createBeatGates(scene);
 const ghostMesh = createHologramGhostMesh(scene);
 const audio = new AudioEngine();
+let rhythmMode = false;
+let overdriveTimer = 0;
+let wasDriftingPrev = false;
+let beatJudgeCooldown = 0;
 let activeGhost = readGhostFromUrl();
 let lastGhostCode = '';
 let ghostFrames = [];
@@ -305,6 +311,8 @@ function rebuildWorld() {
   effects.clearSkids();
   const rec = records[selectedMapId];
   ghostLine.setPoints(mode === 'timeattack' && rec?.line?.length ? rec.line : null);
+  beatGates.rebuild(selectedMapId);
+  beatGates.setVisible(rhythmMode);
   s = 30;
   offset = 0;
   yaw = roadAt(s).heading;
@@ -408,6 +416,11 @@ function reset() {
   transitionCooldown = 0;
   playerRank = 1;
   blindAttack = false;
+  overdriveTimer = 0;
+  wasDriftingPrev = false;
+  beatJudgeCooldown = 0;
+  beatGates.setVisible(rhythmMode);
+  $('beatStrip')?.classList.toggle('hidden', !rhythmMode);
   gimmickVal = getCarSpec(selectedCarId).isEv || selectedCarId === 'ae86' || selectedCarId === 'maybach' ? 100 : 28;
   gimmickCooldown = 0;
   turboVentTimer = 0;
@@ -428,6 +441,8 @@ function reset() {
 
   const rec = records[selectedMapId];
   ghostLine.setPoints(mode === 'timeattack' && rec?.line?.length ? rec.line : null);
+  beatGates.rebuild(selectedMapId);
+  beatGates.setVisible(rhythmMode);
   spawnAiRacers();
   syncTouchControls();
   updateHUD(0, 2, false);
@@ -733,16 +748,42 @@ function updatePhysics(dt, isSlowMo = false) {
 
   if (drifting) {
     const dir = Math.sign(lateral) || 1;
+    let isTransition = false;
     if (lastDriftDir !== 0 && dir !== lastDriftDir && elapsed - lastDriftEndTime <= 1.6 && angle > 10 && speed > 48 && transitionCooldown <= 0) {
+      isTransition = true;
       multiplier = Math.min(6, multiplier + 0.4);
       combo += 360 * multiplier;
       boostEnergy = Math.min(1, boostEnergy + 0.12);
       transitionCooldown = 1.1;
       notify('TRANSITION  //  钟摆连漂', true);
     }
+    // 卡拍漂移判定（新起漂或钟摆反打瞬间踩中 128 BPM 鼓点）
+    if (rhythmMode && beatJudgeCooldown <= 0 && (!wasDriftingPrev || isTransition)) {
+      const deltaMs = audio.getBeatDeltaMs();
+      if (deltaMs <= 135) {
+        beatJudgeCooldown = 0.4;
+        overdriveTimer = 1.25;
+        speed = Math.min(maxSpdEff + 16, speed + 18);
+        boostEnergy = Math.min(1, boostEnergy + 0.24);
+        combo += 520 * multiplier;
+        audio.playBeatConfirm(true);
+        notify('PERFECT BEAT  //  卡拍弹射', true);
+      } else if (deltaMs <= 220) {
+        beatJudgeCooldown = 0.4;
+        overdriveTimer = 0.65;
+        speed = Math.min(maxSpdEff + 8, speed + 9);
+        boostEnergy = Math.min(1, boostEnergy + 0.12);
+        combo += 240 * multiplier;
+        audio.playBeatConfirm(false);
+        notify('GREAT BEAT  //  节拍加速');
+      }
+    }
     lastDriftDir = dir;
     lastDriftEndTime = elapsed;
   }
+  wasDriftingPrev = drifting;
+  beatJudgeCooldown = Math.max(0, beatJudgeCooldown - dt);
+  overdriveTimer = Math.max(0, overdriveTimer - dt);
   isDrifting = drifting;
 
   const recharge = drifting ? (isGutter ? 0.16 : 0.11) : 0.036;
@@ -881,7 +922,7 @@ function updatePhysics(dt, isSlowMo = false) {
     tailHistory.unshift({ x: playerCar.root.position.x, y: playerCar.root.position.y + Math.max(0.55, playerCar.bounds.height * 0.56), z: playerCar.root.position.z, heading: yaw });
     if (tailHistory.length > playerCar.trailSegments + 1) tailHistory.pop();
   }
-  playerCar.updateTrails(tailHistory, { visible: speed > 40, boost, brake: brake > 0 || handbrake, drift: drifting });
+  playerCar.updateTrails(tailHistory, { visible: speed > 40, boost, brake: brake > 0 || handbrake, drift: drifting, overdrive: overdriveTimer > 0 });
 
   // 记录最优轨迹线 & Ghost 关键帧（~4Hz）
   if (mode === 'timeattack' && !isSlowMo) {
@@ -1287,6 +1328,16 @@ function frame(now) {
   // 3) 全部车辆姿态完成后，最后更新相机
   const targetExposure = blindAttack && state === 'playing' ? 0.88 : 1.22;
   renderer.toneMappingExposure = THREE.MathUtils.lerp(renderer.toneMappingExposure, targetExposure, expAlpha(5.5, dt));
+  if (rhythmMode) {
+    const phase = audio.getBeatPhase();
+    beatGates.pulse(phase);
+    const bc = $('beatCursor');
+    if (bc) {
+      const hit = Math.pow(Math.max(0, 1 - Math.min(phase, 1 - phase) * 5.0), 2);
+      bc.style.opacity = `${0.18 + hit * 0.82}`;
+      bc.style.transform = `scaleX(${0.35 + hit * 0.65})`;
+    }
+  }
   updateCamera(dt, t, renderS, renderOffset, renderYaw);
   world.updateLights(renderS, dt, camera.position);
   rain.update(dt, state === 'playing' ? speed : 28, state === 'playing' ? renderYaw : roadAt(renderS).heading, inTunnelNow);
@@ -1407,6 +1458,17 @@ $('gimmickToggle')?.addEventListener('click', () => {
   if (gt) {
     gt.textContent = gimmickEnabled ? '车型机制: 开' : '车型机制: 关';
     gt.classList.toggle('selected', gimmickEnabled);
+  }
+});
+$('rhythmToggle')?.addEventListener('click', () => {
+  rhythmMode = !rhythmMode;
+  audio.setRhythmMode(rhythmMode);
+  beatGates.setVisible(rhythmMode);
+  $('beatStrip')?.classList.toggle('hidden', !rhythmMode);
+  const rt = $('rhythmToggle');
+  if (rt) {
+    rt.textContent = rhythmMode ? '卡拍漂移: 开' : '卡拍漂移: 关';
+    rt.classList.toggle('selected', rhythmMode);
   }
 });
 

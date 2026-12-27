@@ -1121,6 +1121,58 @@ export function createWorld(scene, renderer, mapId = activeMapId, quality = 'hig
 }
 
 /** 最优轨迹残影线（Time Attack 回放引导线） */
+/** 卡拍漂移模式：弯道微光节拍切线带 */
+export function createBeatGates(scene) {
+  const mat = new THREE.MeshBasicMaterial({
+    color: 0x5ff2ff,
+    transparent: true,
+    opacity: 0.45,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    toneMapped: false,
+  });
+  const group = new THREE.Group();
+  group.visible = false;
+  scene.add(group);
+
+  let mesh = null;
+  function rebuild(mapId = activeMapId) {
+    if (mesh) { group.remove(mesh); mesh.geometry.dispose(); mesh = null; }
+    const len = MAPS[mapId].trackLength;
+    const rh = MAPS[mapId].roadHalf;
+    const geo = new THREE.PlaneGeometry(rh * 1.85, 0.72);
+    geo.rotateX(-Math.PI / 2);
+    const max = Math.floor(len / 48) + 2;
+    mesh = new THREE.InstancedMesh(geo, mat, max);
+    const dummy = new THREE.Object3D();
+    let count = 0;
+    for (let s = 70; s < len - 40; s += 56) {
+      const p = roadAt(s, mapId);
+      dummy.position.set(p.x, p.y + 0.052, p.z);
+      dummy.rotation.set(0, p.heading, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      if (count < max) mesh.setMatrixAt(count++, dummy.matrix);
+    }
+    mesh.count = count;
+    mesh.computeBoundingSphere();
+    group.add(mesh);
+  }
+  rebuild(activeMapId);
+
+  return {
+    rebuild,
+    setVisible(v) { group.visible = !!v; },
+    pulse(phase) {
+      if (!group.visible) return;
+      const hit = Math.pow(Math.max(0, 1 - Math.min(phase, 1 - phase) * 5.2), 2);
+      mat.opacity = 0.22 + hit * 0.56;
+      mat.color.setHex(hit > 0.45 ? 0xff4fb0 : 0x5ff2ff);
+    },
+  };
+}
+
 export function createGhostLine(scene) {
   const mat = new THREE.LineBasicMaterial({ color: 0x62f2ff, transparent: true, opacity: 0.62, depthWrite: false });
   const geo = new THREE.BufferGeometry();

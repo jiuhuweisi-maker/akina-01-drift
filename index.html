@@ -9,6 +9,7 @@
   <div class="combo" id="combo"><div class="combo-title">DRIFT CHAIN</div><div><span id="comboPoints">0000</span><em id="multiplier">×1.0</em></div><div class="combo-bar"><i id="comboBar"></i></div><small id="driftAngle">DRIFT ANGLE 00°</small></div>
   <div class="speed"><div class="speed-line"><span id="speedNum">000</span><div><b>KM/H</b><small>GEAR <span id="gear">1</span></small></div></div><div class="tach"><div id="tachFill"></div></div><div class="boost-row"><span>NITRO</span><div class="boost-bar"><i id="boostFill"></i></div></div><div class="speed-footer"><span>雨 / NIGHT RUN</span><span id="condition">WET ASPHALT</span></div></div>
   <div class="control-hint">WASD 驾驶 &nbsp;·&nbsp; SPACE 手刹 &nbsp;·&nbsp; SHIFT 氮气 &nbsp;·&nbsp; L 关灯盲跑 &nbsp;·&nbsp; C 视角 &nbsp;·&nbsp; R 重开 &nbsp;·&nbsp; F3 性能</div>
+  <div class="beat-strip hidden" id="beatStrip"><i id="beatCursor"></i><span>128 BPM</span></div>
   <div class="toast" id="toast"></div>
 </div>
 <div id="touch" class="hidden"><div class="touch-left"><button data-control="left" aria-label="左转">‹</button><button data-control="right" aria-label="右转">›</button></div><div class="touch-right-wrap"><div class="touch-mini-row"><button id="lightBtn" class="auto-gas-btn active" type="button">LIGHT</button><button id="autoGasBtn" class="auto-gas-btn active" type="button">AUTO GAS: ON</button></div><div class="touch-right"><button data-control="brake" class="handbrake">DRIFT</button><button data-control="boost" class="boost">BOOST</button><button id="touchMainBtn" data-control="slow" class="gas is-brake">BRAKE</button></div></div></div>
@@ -47,6 +48,7 @@
         <div class="cfg-row">
           <span class="cfg-label">玩法</span>
           <button class="chip selected" id="gimmickToggle" type="button">车型机制: 开</button>
+          <button class="chip" id="rhythmToggle" type="button">卡拍漂移: 关</button>
           <button class="chip" id="importGhostBtn" type="button">导入残影码</button>
         </div>
         <button id="start" class="primary">点火出发 <span>START ↗</span></button>

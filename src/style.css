@@ -91,6 +91,9 @@ canvas{display:block}
 .touch-right .boost{border-color:#77deff;color:#85defa}
 #touch button.pressed{background:#ff8e6f;color:#08111c}
 
+.beat-strip{position:absolute;bottom:14px;left:50%;transform:translateX(-50%);width:180px;height:6px;background:#0a1929cc;border:1px solid #66f0ff66;display:flex;align-items:center;justify-content:center}
+.beat-strip i{position:absolute;inset:0;background:linear-gradient(90deg,transparent,#5ef2ff,#ff4ea8,transparent);opacity:.2;transform-origin:center}
+.beat-strip span{position:relative;font-size:9px;letter-spacing:.22em;font-weight:800;color:#d6f8ff;text-shadow:0 0 6px #000}
 .ghost-delta{margin-top:6px;font-size:12px;font-weight:800;letter-spacing:.14em;color:#66f2ff}.ghost-delta.behind{color:#ff7e70}
 .gimmick-hud{display:flex;align-items:center;gap:7px;margin-top:10px;width:210px;font-size:10px;letter-spacing:.12em;font-weight:800;color:#d6edf8}
 .gimmick-hud .gimmick-bar{flex:1;height:5px;background:#7292a444;overflow:hidden}
