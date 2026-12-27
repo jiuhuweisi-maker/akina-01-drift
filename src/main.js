@@ -189,6 +189,7 @@ let lastDriftDir = 0;
 let lastDriftEndTime = -10;
 let transitionCooldown = 0;
 let playerRank = 1;
+let blindAttack = false;
 
 // 相机偏好 & 减弱震动持久化
 const CAM_MODES = ['far', 'near', 'hood'];
@@ -321,6 +322,27 @@ function setQuality(q) {
   document.querySelectorAll('[data-quality]').forEach((b) => b.classList.toggle('selected', b.dataset.quality === quality));
 }
 
+function toggleHeadlights() {
+  blindAttack = !blindAttack;
+  playerCar.setHeadlightsOn(!blindAttack, !blindAttack);
+  audio.playLightFlash(!blindAttack);
+  const lb = $('lightBtn');
+  if (lb) {
+    lb.textContent = blindAttack ? 'BLIND' : 'LIGHT';
+    lb.classList.toggle('active', !blindAttack);
+  }
+  if (!blindAttack) {
+    const fl = $('flashFx');
+    if (fl) {
+      fl.classList.add('active');
+      requestAnimationFrame(() => requestAnimationFrame(() => fl.classList.remove('active')));
+    }
+    notify('LIGHTS ON  //  闪爆复明', true);
+  } else {
+    notify('BLIND ATTACK  //  关灯盲跑 +10% 极速', true);
+  }
+}
+
 function reset() {
   tailHistory.length = 0;
   trailClock = 0;
@@ -360,6 +382,10 @@ function reset() {
   lastDriftEndTime = -10;
   transitionCooldown = 0;
   playerRank = 1;
+  blindAttack = false;
+  playerCar.setHeadlightsOn(true, false);
+  const lb = $('lightBtn');
+  if (lb) { lb.textContent = 'LIGHT'; lb.classList.add('active'); }
   audio.lastGear = 1;
   audio.lastGas = 0;
   audio.boostPressure = 0;
@@ -489,9 +515,10 @@ function updateAiRacers(dt) {
     const targetSpd = (148 * ai.skill + rubber * 120) * (1 - cornerPenalty);
     ai.speed = THREE.MathUtils.damp(ai.speed, THREE.MathUtils.clamp(targetSpd, 72, 224), 2.2, dt);
 
-    // 基础横向避让：若接近玩家则让开一侧车道
-    if (Math.abs(gap) < 16 && Math.abs(ai.offset - offset) < 2.6) {
-      ai.targetOffset = offset >= 0 ? -Math.min(rh - 2.2, 3.2) : Math.min(rh - 2.2, 3.2);
+    // 基础横向避让：若接近玩家则让开一侧车道；关灯盲跑时 AI 降敏让线
+    const yieldDist = blindAttack ? 34 : 16;
+    if (Math.abs(gap) < yieldDist && (blindAttack ? gap > 0 : Math.abs(ai.offset - offset) < 2.6)) {
+      ai.targetOffset = offset >= 0 ? -Math.min(rh - 1.9, 3.6) : Math.min(rh - 1.9, 3.6);
     } else {
       ai.targetOffset = THREE.MathUtils.clamp(-Math.sign(road.ddx) * 2.2 + Math.sin(elapsed * 0.6 + ai.id * 2) * 1.4, -(rh - 2.0), rh - 2.0);
     }
@@ -538,10 +565,11 @@ function updatePhysics(dt, isSlowMo = false) {
 
   steering = THREE.MathUtils.damp(steering, input, input !== 0 ? 8.5 : 10.5, dt);
 
+  const maxSpdEff = ph.maxSpeed * (blindAttack ? 1.1 : 1.0);
   const accel = gas ? ph.accel : 1.6;
   const boostAccel = boost ? ph.boostAccel : 0;
   speed += (accel + boostAccel - (speed * 0.088 + speed * speed * 0.00033) - (brake ? 50 : 0) - (handbrake ? 11.5 : 0)) * dt;
-  speed = THREE.MathUtils.clamp(speed, 0, ph.maxSpeed);
+  speed = THREE.MathUtils.clamp(speed, 0, maxSpdEff);
 
   const road = roadAt(s);
   let difference = THREE.MathUtils.euclideanModulo(yaw - road.heading + Math.PI, Math.PI * 2) - Math.PI;
@@ -638,8 +666,8 @@ function updatePhysics(dt, isSlowMo = false) {
   if (!isSlowMo) boostEnergy = THREE.MathUtils.clamp(boostEnergy + (boost ? -0.19 : recharge) * dt, 0, 1);
 
   if (drifting) {
-    const bonusMul = isGutter ? 2.15 : isScraping ? 1.35 : 1.0;
-    multiplier = Math.min(6, multiplier + dt * (isGutter ? 0.72 : 0.34));
+    const bonusMul = (isGutter ? 2.15 : isScraping ? 1.35 : 1.0) * (blindAttack ? 1.4 : 1.0);
+    multiplier = Math.min(6, multiplier + dt * (isGutter ? 0.72 : 0.34) * (blindAttack ? 1.4 : 1.0));
     combo += dt * (18 + angle * 5.1) * bonusMul * multiplier;
     comboHold = 1.9;
     if (isGutter) {
@@ -781,7 +809,8 @@ function updateHUD(angle = 0, gear = 1, drifting = false) {
 
   const condEl = $('condition');
   if (condEl) {
-    if (inTunnelNow) { condEl.textContent = 'TUNNEL SECTION'; condEl.className = 'cond-tunnel'; }
+    if (blindAttack) { condEl.textContent = 'BLIND ATTACK'; condEl.className = 'cond-blind'; }
+    else if (inTunnelNow) { condEl.textContent = 'TUNNEL SECTION'; condEl.className = 'cond-tunnel'; }
     else if (isGutter) { condEl.textContent = 'GUTTER HOOK'; condEl.className = 'cond-gutter'; }
     else if (isBoosting) { condEl.textContent = 'BOOST ACTIVE'; condEl.className = 'cond-boost'; }
     else if (isScraping) { condEl.textContent = 'WALL SCRAPE'; condEl.className = 'cond-scrape'; }
@@ -1066,6 +1095,8 @@ function frame(now) {
   }
 
   // 3) 全部车辆姿态完成后，最后更新相机
+  const targetExposure = blindAttack && state === 'playing' ? 0.88 : 1.22;
+  renderer.toneMappingExposure = THREE.MathUtils.lerp(renderer.toneMappingExposure, targetExposure, expAlpha(5.5, dt));
   updateCamera(dt, t, renderS, renderOffset, renderYaw);
   world.updateLights(renderS, dt, camera.position);
   rain.update(dt, state === 'playing' ? speed : 28, state === 'playing' ? renderYaw : roadAt(renderS).heading, inTunnelNow);
@@ -1091,6 +1122,7 @@ window.addEventListener('keydown', (e) => {
   if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'F3'].includes(e.code)) e.preventDefault();
   if (e.code === 'F3') { perfHudVisible = !perfHudVisible; $('perfHud')?.classList.toggle('hidden', !perfHudVisible); return; }
   if (e.code === 'KeyC') { cycleCamera(); return; }
+  if (e.code === 'KeyL' && state === 'playing') { toggleHeadlights(); return; }
   if (e.code === 'KeyR' && (state === 'playing' || state === 'paused' || state === 'result')) { start(); return; }
   keys.add(e.code);
   if (e.code === 'Escape' || e.code === 'KeyP') pause();
@@ -1108,6 +1140,7 @@ for (const btn of document.querySelectorAll('[data-control]')) {
 }
 
 $('autoGasBtn')?.addEventListener('click', (e) => { e.preventDefault(); autoGas = !autoGas; syncTouchControls(); });
+$('lightBtn')?.addEventListener('click', (e) => { e.preventDefault(); toggleHeadlights(); });
 
 // 地图 / 模式 / AI 数量 / 画质 / 车库 绑定
 for (const btn of document.querySelectorAll('[data-map]')) {
@@ -1171,6 +1204,7 @@ window.__AKINA__ = {
       mode,
       camMode,
       reduceMotion,
+      blindAttack,
       aiCount,
       rank: playerRank,
       quality,

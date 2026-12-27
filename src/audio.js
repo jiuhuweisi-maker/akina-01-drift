@@ -492,6 +492,23 @@ export class AudioEngine {
     src.stop(t + 0.26);
   }
 
+  playLightFlash(turningOn = true) {
+    if (!this.ctx || !this.master) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(turningOn ? 1420 : 520, t);
+    osc.frequency.exponentialRampToValueAtTime(turningOn ? 280 : 180, t + 0.09);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.linearRampToValueAtTime(turningOn ? 0.24 : 0.14, t + 0.006);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.11);
+    osc.connect(g).connect(this.master);
+    osc.start(t);
+    osc.stop(t + 0.12);
+  }
+
   suspend() {
     if (this.ctx && this.ctx.state === 'running') this.ctx.suspend().catch(() => {});
   }
