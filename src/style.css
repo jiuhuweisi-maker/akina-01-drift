@@ -35,7 +35,7 @@ canvas{display:block}
 .touch-mini-row{display:flex;gap:6px;align-items:center}
 .cond-blind{color:#ff5e9a;font-weight:800}
 .control-hint{position:absolute;left:32px;bottom:34px;font-size:12px;color:#a9bbc4;letter-spacing:.1em}
-.toast{position:fixed;top:24%;left:50%;transform:translate(-50%,-50%);z-index:40;font-size:26px;font-weight:800;letter-spacing:.14em;color:#ffd0b0;text-shadow:0 2px 18px #000d;pointer-events:none;opacity:0;transition:opacity .22s;white-space:nowrap}.toast.show{opacity:1}
+.toast{position:fixed;top:14%;left:50%;transform:translate(-50%,-50%);z-index:40;font-size:26px;font-weight:800;letter-spacing:.14em;color:#ffd0b0;text-shadow:0 2px 18px #000d;pointer-events:none;opacity:0;transition:opacity .22s;white-space:nowrap}.toast.show{opacity:1}
 .copy-modal{position:fixed;inset:0;z-index:50;background:#040a14bb;display:flex;align-items:center;justify-content:center;backdrop-filter:blur(3px)}
 .copy-modal-card{width:min(92vw,440px);background:#0b1a29;border:1px solid #66e6ff88;padding:18px;display:flex;flex-direction:column;gap:10px}
 .copy-modal-card b{font-size:16px;letter-spacing:.1em;color:#eef9ff}
@@ -100,7 +100,7 @@ canvas{display:block}
 .touch-right .boost{border-color:#77deff;color:#85defa}
 #touch button.pressed{background:#ff8e6f;color:#08111c}
 
-.beat-strip{position:absolute;bottom:16px;left:50%;transform:translateX(-50%);width:min(82vw,320px);height:16px;background:#061220d9;border:1px solid #66f0ff66;border-radius:999px;display:flex;align-items:center;justify-content:center;overflow:hidden}
+.beat-strip{position:absolute;bottom:64px;left:50%;transform:translateX(-50%);width:min(82vw,320px);height:16px;background:#061220d9;border:1px solid #66f0ff66;border-radius:999px;display:flex;align-items:center;justify-content:center;overflow:hidden}
 .beat-target{position:absolute;left:50%;top:0;bottom:0;width:4px;transform:translateX(-50%);background:#fff;box-shadow:0 0 12px #5ef2ff,0 0 20px #ff4ea8}
 .beat-strip.hit .beat-target{background:#ffd86b;box-shadow:0 0 18px #ffd86b,0 0 28px #ff54a8}
 .beat-tick{position:absolute;top:2px;bottom:2px;width:5px;border-radius:3px;background:#5ef2ff;box-shadow:0 0 10px #5ef2ff}
@@ -114,6 +114,7 @@ canvas{display:block}
 .gimmick-hud.hot .gimmick-bar i{background:linear-gradient(90deg,#ffd166,#ff5b4f)}
 .gimmick-hud em{font-style:normal;min-width:34px;text-align:right;color:#9de8ff}
 @media(max-width:750px){
+  .beat-strip{bottom:auto;top:164px;width:min(86vw,260px);height:14px}
   .gimmick-hud{width:162px;font-size:9px;margin-top:6px}
   .perf-hud{top:46px;font-size:9px;padding:3px 7px}
   .menu-shell{padding:14px 14px calc(14px + env(safe-area-inset-bottom,0px))}
