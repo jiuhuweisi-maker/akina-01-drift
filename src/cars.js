@@ -12,20 +12,21 @@ export const CARS = [
     yawOffset: Math.PI,
     isEv: false,
     accent: '#ff7258',
-    stats: { speed: 70, drift: 94, grip: 68, boost: 76 },
+    stats: { speed: 74, drift: 96, grip: 72, boost: 80 },
     physics: {
-      maxSpeed: 204,
-      accel: 20.5,
-      boostAccel: 28,
-      turnBase: 0.84,
-      turnSpeedFactor: 0.0094,
-      handbrakeTurnMul: 1.52,
-      alignNormal: 2.15,
-      alignHandbrake: 0.98,
-      latDampNormal: 4.5,
-      latDampHandbrake: 2.45,
-      rollFactor: 0.072,
-      pitchFactor: 0.046,
+      maxSpeed: 212,
+      accel: 23.0,
+      boostAccel: 34,
+      turnBase: 0.92,
+      turnSpeedFactor: 0.0086,
+      handbrakeTurnMul: 1.48,
+      driftGain: 1.24,
+      alignNormal: 2.65,
+      alignHandbrake: 1.18,
+      latDampNormal: 4.4,
+      latDampHandbrake: 2.35,
+      rollFactor: 0.068,
+      pitchFactor: 0.044,
       gripMul: 1.0,
     },
     audioProfile: {
@@ -51,20 +52,21 @@ export const CARS = [
     yawOffset: Math.PI,
     isEv: false,
     accent: '#4cd8ff',
-    stats: { speed: 86, drift: 92, grip: 80, boost: 88 },
+    stats: { speed: 88, drift: 94, grip: 82, boost: 90 },
     physics: {
-      maxSpeed: 222,
-      accel: 23.8,
-      boostAccel: 32,
-      turnBase: 0.86,
-      turnSpeedFactor: 0.0095,
-      handbrakeTurnMul: 1.5,
-      alignNormal: 2.32,
-      alignHandbrake: 1.06,
-      latDampNormal: 4.9,
-      latDampHandbrake: 2.65,
-      rollFactor: 0.06,
-      pitchFactor: 0.042,
+      maxSpeed: 228,
+      accel: 25.5,
+      boostAccel: 37,
+      turnBase: 0.94,
+      turnSpeedFactor: 0.0088,
+      handbrakeTurnMul: 1.46,
+      driftGain: 1.2,
+      alignNormal: 2.75,
+      alignHandbrake: 1.24,
+      latDampNormal: 4.8,
+      latDampHandbrake: 2.55,
+      rollFactor: 0.058,
+      pitchFactor: 0.04,
       gripMul: 1.08,
     },
     audioProfile: {
@@ -90,20 +92,21 @@ export const CARS = [
     yawOffset: Math.PI,
     isEv: false,
     accent: '#ffd066',
-    stats: { speed: 88, drift: 84, grip: 84, boost: 90 },
+    stats: { speed: 90, drift: 86, grip: 86, boost: 92 },
     physics: {
-      maxSpeed: 226,
-      accel: 24.5,
-      boostAccel: 33.5,
-      turnBase: 0.78,
-      turnSpeedFactor: 0.0088,
-      handbrakeTurnMul: 1.44,
-      alignNormal: 2.45,
-      alignHandbrake: 1.12,
-      latDampNormal: 5.1,
-      latDampHandbrake: 2.75,
-      rollFactor: 0.056,
-      pitchFactor: 0.048,
+      maxSpeed: 232,
+      accel: 26.2,
+      boostAccel: 38.5,
+      turnBase: 0.86,
+      turnSpeedFactor: 0.0082,
+      handbrakeTurnMul: 1.42,
+      driftGain: 1.12,
+      alignNormal: 2.85,
+      alignHandbrake: 1.3,
+      latDampNormal: 5.0,
+      latDampHandbrake: 2.68,
+      rollFactor: 0.054,
+      pitchFactor: 0.046,
       gripMul: 1.12,
     },
     audioProfile: {
@@ -129,20 +132,21 @@ export const CARS = [
     yawOffset: 0,
     isEv: true,
     accent: '#6ff0e8',
-    stats: { speed: 84, drift: 76, grip: 88, boost: 95 },
+    stats: { speed: 86, drift: 78, grip: 90, boost: 96 },
     physics: {
-      maxSpeed: 218,
-      accel: 28.5,
-      boostAccel: 36,
-      turnBase: 0.72,
-      turnSpeedFactor: 0.0082,
+      maxSpeed: 224,
+      accel: 30.2,
+      boostAccel: 40,
+      turnBase: 0.8,
+      turnSpeedFactor: 0.0078,
       handbrakeTurnMul: 1.38,
-      alignNormal: 2.65,
-      alignHandbrake: 1.24,
-      latDampNormal: 5.6,
-      latDampHandbrake: 3.1,
-      rollFactor: 0.044,
-      pitchFactor: 0.036,
+      driftGain: 1.05,
+      alignNormal: 3.0,
+      alignHandbrake: 1.4,
+      latDampNormal: 5.4,
+      latDampHandbrake: 2.95,
+      rollFactor: 0.042,
+      pitchFactor: 0.034,
       gripMul: 1.18,
     },
     audioProfile: {
@@ -168,20 +172,21 @@ export const CARS = [
     yawOffset: -Math.PI / 2,
     isEv: false,
     accent: '#d8b47c',
-    stats: { speed: 92, drift: 74, grip: 82, boost: 86 },
+    stats: { speed: 94, drift: 76, grip: 84, boost: 88 },
     physics: {
-      maxSpeed: 234,
-      accel: 22.0,
-      boostAccel: 31,
-      turnBase: 0.64,
-      turnSpeedFactor: 0.0076,
+      maxSpeed: 238,
+      accel: 23.8,
+      boostAccel: 35.5,
+      turnBase: 0.72,
+      turnSpeedFactor: 0.0074,
       handbrakeTurnMul: 1.36,
-      alignNormal: 2.55,
-      alignHandbrake: 1.18,
-      latDampNormal: 3.9,
-      latDampHandbrake: 2.25,
-      rollFactor: 0.068,
-      pitchFactor: 0.052,
+      driftGain: 1.08,
+      alignNormal: 2.9,
+      alignHandbrake: 1.32,
+      latDampNormal: 4.2,
+      latDampHandbrake: 2.3,
+      rollFactor: 0.062,
+      pitchFactor: 0.048,
       gripMul: 1.06,
     },
     audioProfile: {
@@ -207,20 +212,21 @@ export const CARS = [
     yawOffset: Math.PI,
     isEv: false,
     accent: '#ff5268',
-    stats: { speed: 96, drift: 82, grip: 96, boost: 92 },
+    stats: { speed: 98, drift: 84, grip: 96, boost: 94 },
     physics: {
-      maxSpeed: 244,
-      accel: 26.2,
-      boostAccel: 35,
-      turnBase: 0.88,
-      turnSpeedFactor: 0.0098,
+      maxSpeed: 248,
+      accel: 28.0,
+      boostAccel: 39,
+      turnBase: 0.94,
+      turnSpeedFactor: 0.009,
       handbrakeTurnMul: 1.4,
-      alignNormal: 2.95,
-      alignHandbrake: 1.3,
-      latDampNormal: 6.2,
-      latDampHandbrake: 3.2,
-      rollFactor: 0.036,
-      pitchFactor: 0.03,
+      driftGain: 1.12,
+      alignNormal: 3.15,
+      alignHandbrake: 1.44,
+      latDampNormal: 5.8,
+      latDampHandbrake: 3.0,
+      rollFactor: 0.034,
+      pitchFactor: 0.028,
       gripMul: 1.32,
     },
     audioProfile: {
@@ -242,7 +248,6 @@ export function getCarSpec(carId) {
   return CARS.find((c) => c.id === carId) || CARS[0];
 }
 
-// 轻量 AI 备选车型池（避开 117k 面的 Model 3 和 84k 面的 Maybach 防止拖帧）
 export const AI_LIGHT_POOL = ['ae86', 'rx7', 'nissan-z'];
 
 let glowMapCache = null;
@@ -252,9 +257,9 @@ function getGlowTexture() {
   canvas.width = canvas.height = 64;
   const c = canvas.getContext('2d');
   const grad = c.createRadialGradient(32, 32, 1, 32, 32, 32);
-  grad.addColorStop(0, 'rgba(255,255,255,0.92)');
-  grad.addColorStop(0.18, 'rgba(255,232,200,0.48)');
-  grad.addColorStop(0.55, 'rgba(255,180,105,0.12)');
+  grad.addColorStop(0, 'rgba(255,255,255,0.94)');
+  grad.addColorStop(0.2, 'rgba(255,236,210,0.46)');
+  grad.addColorStop(0.55, 'rgba(255,180,105,0.1)');
   grad.addColorStop(1, 'rgba(255,160,80,0)');
   c.fillStyle = grad;
   c.fillRect(0, 0, 64, 64);
@@ -262,29 +267,69 @@ function getGlowTexture() {
   return glowMapCache;
 }
 
-let beamTexCache = null;
-function getBeamTexture() {
-  if (beamTexCache) return beamTexCache;
-  const beamCanvas = document.createElement('canvas');
-  beamCanvas.width = 16;
-  beamCanvas.height = 128;
-  const bCtx = beamCanvas.getContext('2d');
-  const bGrad = bCtx.createLinearGradient(0, 0, 0, 128);
-  bGrad.addColorStop(0.0, 'rgba(210,240,255,0.92)');
-  bGrad.addColorStop(0.16, 'rgba(190,228,255,0.58)');
-  bGrad.addColorStop(0.5, 'rgba(185,224,255,0.22)');
-  bGrad.addColorStop(0.82, 'rgba(185,224,255,0.05)');
-  bGrad.addColorStop(1.0, 'rgba(185,224,255,0.0)');
-  bCtx.fillStyle = bGrad;
-  bCtx.fillRect(0, 0, 16, 128);
-  beamTexCache = new THREE.CanvasTexture(beamCanvas);
-  return beamTexCache;
+/** 柔和无硬边地面前照灯光斑（全方向渐隐到 0，零矩形切边） */
+let roadBeamTexCache = null;
+function getRoadBeamTexture() {
+  if (roadBeamTexCache) return roadBeamTexCache;
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const c = canvas.getContext('2d');
+  c.clearRect(0, 0, 256, 256);
+
+  for (const cx of [104, 152]) {
+    c.save();
+    c.translate(cx, 154);
+    c.scale(0.55, 1.0);
+    const g = c.createRadialGradient(0, 56, 4, 0, 0, 102);
+    g.addColorStop(0.0, 'rgba(220,242,255,0.44)');
+    g.addColorStop(0.35, 'rgba(182,224,255,0.2)');
+    g.addColorStop(0.72, 'rgba(145,198,248,0.06)');
+    g.addColorStop(1.0, 'rgba(140,195,255,0.0)');
+    c.fillStyle = g;
+    c.beginPath();
+    c.arc(0, 0, 102, 0, Math.PI * 2);
+    c.fill();
+    c.restore();
+  }
+  roadBeamTexCache = new THREE.CanvasTexture(canvas);
+  return roadBeamTexCache;
+}
+
+/** 柔化车底接触阴影（让 6 台车稳稳扎根湿滑柏油路面，绝不浮空） */
+let contactShadowTexCache = null;
+function getContactShadowTexture() {
+  if (contactShadowTexCache) return contactShadowTexCache;
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 256;
+  const c = canvas.getContext('2d');
+  const g = c.createRadialGradient(64, 128, 14, 64, 128, 62);
+  g.addColorStop(0.0, 'rgba(0,0,0,0.88)');
+  g.addColorStop(0.55, 'rgba(0,0,0,0.56)');
+  g.addColorStop(0.85, 'rgba(0,0,0,0.18)');
+  g.addColorStop(1.0, 'rgba(0,0,0,0)');
+  c.save();
+  c.scale(1, 2);
+  c.fillStyle = g;
+  c.fillRect(0, 0, 128, 128);
+  c.restore();
+  contactShadowTexCache = new THREE.CanvasTexture(canvas);
+  return contactShadowTexCache;
 }
 
 const loader = new GLTFLoader();
 const modelCache = new Map(); // carId -> Promise<THREE.Group>
 
-/** 优化材质：关闭全屏 transmission 额外 pass，提升环境假反射清晰度 */
+/** 严格尾灯材质识别：排除刹车盘/卡钳(Brakes/brake_rotor/brake_caliper)，杜绝 Model 3/Nissan Z 轮毂误亮红光 */
+function isTailMaterialName(name) {
+  const n = (name || '').toLowerCase();
+  if (!n) return false;
+  if (/caliper|rotor|disc|disk|pad|^brakes$/.test(n)) return false;
+  return /tail|taillight|brake_?light|brek_?emiss|stop_?light|lamps_emissive/.test(n);
+}
+
+/** 优化材质：关闭 transmission 额外 pass，保留车漆镜面与轮胎哑光对比 */
 function tuneMaterial(mat) {
   if (!mat) return mat;
   const m = mat.clone();
@@ -300,25 +345,299 @@ function tuneMaterial(mat) {
 
   if ('envMapIntensity' in m) {
     if (/glass|window|windshield|lens|clear/.test(name)) {
-      m.envMapIntensity = 1.9;
+      m.envMapIntensity = 1.75;
       m.roughness = Math.min(m.roughness ?? 0.1, 0.12);
+    } else if (/tyre|tire|rubber|profiel|carpet|interior/.test(name)) {
+      m.envMapIntensity = 0.45;
+      m.roughness = Math.max(m.roughness ?? 0.82, 0.78);
+    } else if (/caliper|rotor|brakes/.test(name)) {
+      m.envMapIntensity = 0.9;
+      m.roughness = 0.35;
+      m.metalness = 0.72;
     } else if (/paint|body|chrome|trim|metal|rim|wheel|exterior/.test(name)) {
-      m.envMapIntensity = 1.55;
+      m.envMapIntensity = 1.45;
       if ('clearcoat' in m) {
         m.clearcoat = Math.max(m.clearcoat || 0, 0.75);
         m.clearcoatRoughness = Math.min(m.clearcoatRoughness ?? 0.12, 0.14);
       }
-    } else if (/tyre|tire|rubber|carpet|interior/.test(name)) {
-      m.envMapIntensity = 0.75;
     } else {
-      m.envMapIntensity = 1.25;
+      m.envMapIntensity = 1.15;
     }
   }
   return m;
 }
 
-function isTailMaterialName(name) {
-  return /tail|brake|brek|lamps_emissive|stop_light|taillight/i.test(name || '');
+/**
+ * 针对合并了四轮三角形的车型（如 Maybach materialmerger），按 wrapper 空间的 4 象限把轮胎/轮毂/刹车盘
+ * 精准拆分成 4 个独立子网格，使其与其余 5 台车同样具备前轮转向与四轮滚动。
+ */
+function splitMergedWheelMeshes(wrapper, source) {
+  const wheelMatRe = /^(disk|monoblockecentre|monoblockerim|profiel02|tyre_side)$/i;
+  const toSplit = [];
+  source.traverse((o) => {
+    if (!o.isMesh || !o.geometry) return;
+    const matName = Array.isArray(o.material) ? o.material.map((m) => m.name).join(',') : (o.material?.name || '');
+    if (wheelMatRe.test(matName.trim())) toSplit.push(o);
+  });
+  if (!toSplit.length) return { FL: [], FR: [], RL: [], RR: [] };
+
+  wrapper.updateMatrixWorld(true);
+  const invWrapper = new THREE.Matrix4().copy(wrapper.matrixWorld).invert();
+  const buckets = { FL: [], FR: [], RL: [], RR: [] };
+  const vA = new THREE.Vector3();
+  const vB = new THREE.Vector3();
+  const vC = new THREE.Vector3();
+  const matToWrapper = new THREE.Matrix4();
+
+  for (const mesh of toSplit) {
+    const geom = mesh.geometry;
+    const pos = geom.getAttribute('position');
+    if (!pos) continue;
+    const norm = geom.getAttribute('normal');
+    const uv = geom.getAttribute('uv');
+    const idx = geom.getIndex();
+    matToWrapper.multiplyMatrices(invWrapper, mesh.matrixWorld);
+
+    const triCount = idx ? Math.floor(idx.count / 3) : Math.floor(pos.count / 3);
+    const quadVerts = { FL: [], FR: [], RL: [], RR: [] };
+    const quadNorms = { FL: [], FR: [], RL: [], RR: [] };
+    const quadUvs = { FL: [], FR: [], RL: [], RR: [] };
+    const normalMat = new THREE.Matrix3().getNormalMatrix(matToWrapper);
+    const nTmp = new THREE.Vector3();
+
+    for (let t = 0; t < triCount; t++) {
+      const i0 = idx ? idx.getX(t * 3) : t * 3;
+      const i1 = idx ? idx.getX(t * 3 + 1) : t * 3 + 1;
+      const i2 = idx ? idx.getX(t * 3 + 2) : t * 3 + 2;
+      vA.fromBufferAttribute(pos, i0).applyMatrix4(matToWrapper);
+      vB.fromBufferAttribute(pos, i1).applyMatrix4(matToWrapper);
+      vC.fromBufferAttribute(pos, i2).applyMatrix4(matToWrapper);
+
+      const cx = (vA.x + vB.x + vC.x) / 3;
+      const cz = (vA.z + vB.z + vC.z) / 3;
+      const key = `${cz < 0 ? 'F' : 'R'}${cx < 0 ? 'L' : 'R'}`;
+
+      const pv = quadVerts[key];
+      pv.push(vA.x, vA.y, vA.z, vB.x, vB.y, vB.z, vC.x, vC.y, vC.z);
+
+      if (norm) {
+        const pn = quadNorms[key];
+        for (const vi of [i0, i1, i2]) {
+          nTmp.fromBufferAttribute(norm, vi).applyMatrix3(normalMat).normalize();
+          pn.push(nTmp.x, nTmp.y, nTmp.z);
+        }
+      }
+      if (uv) {
+        const pu = quadUvs[key];
+        for (const vi of [i0, i1, i2]) pu.push(uv.getX(vi), uv.getY(vi));
+      }
+    }
+
+    const isTire = /profiel|tyre/i.test(mesh.material?.name || '');
+    for (const key of ['FL', 'FR', 'RL', 'RR']) {
+      if (!quadVerts[key].length) continue;
+      const subGeo = new THREE.BufferGeometry();
+      subGeo.setAttribute('position', new THREE.Float32BufferAttribute(quadVerts[key], 3));
+      if (quadNorms[key].length) {
+        subGeo.setAttribute('normal', new THREE.Float32BufferAttribute(quadNorms[key], 3));
+      } else {
+        subGeo.computeVertexNormals();
+      }
+      if (quadUvs[key].length) {
+        subGeo.setAttribute('uv', new THREE.Float32BufferAttribute(quadUvs[key], 2));
+      }
+      const subMesh = new THREE.Mesh(subGeo, mesh.material);
+      subMesh.name = `${mesh.name}_${key}`;
+      subMesh.userData.isTirePart = isTire;
+      wrapper.add(subMesh);
+      buckets[key].push(subMesh);
+    }
+
+    // 隐藏并移除原合并大网格，防止双份重叠
+    if (mesh.parent) mesh.parent.remove(mesh);
+  }
+  return buckets;
+}
+
+/**
+ * 为全部 6 台车建立精确同心的 4 轮枢轴（wheel_pivot_FL/FR/RL/RR -> wheel_spin_*）
+ * - 旋转轴心严格取【轮胎/轮毂几何中心】，避免被刹车卡钳或偏心零件拉偏
+ * - 前轮刹车卡钳挂载到 steerPivot（随前轮转向，不随车轮滚转）
+ * - 自动把 4 轮实测最低点精确校准至 y = 0.000
+ */
+function attachAndCalibrateWheels(wrapper, oriented, source, carId) {
+  wrapper.updateMatrixWorld(true);
+  const spinBuckets = { FL: [], FR: [], RL: [], RR: [] };
+  const centerBuckets = { FL: [], FR: [], RL: [], RR: [] }; // 仅轮胎/轮毂，用于精确算圆心与接地高度
+  const steerOnlyBuckets = { FL: [], FR: [], RL: [], RR: [] }; // 仅前轮卡钳，随转向不滚转
+
+  const tmpBox = new THREE.Box3();
+  const tmpCtr = new THREE.Vector3();
+  const classifyKey = (obj) => {
+    tmpBox.setFromObject(obj);
+    if (tmpBox.isEmpty()) return null;
+    tmpBox.getCenter(tmpCtr);
+    const localCtr = wrapper.worldToLocal(tmpCtr.clone());
+    return `${localCtr.z < 0 ? 'F' : 'R'}${localCtr.x < 0 ? 'L' : 'R'}`;
+  };
+
+  if (carId === 'maybach') {
+    const split = splitMergedWheelMeshes(wrapper, source);
+    for (const key of ['FL', 'FR', 'RL', 'RR']) {
+      for (const m of split[key]) {
+        spinBuckets[key].push(m);
+        if (m.userData.isTirePart) centerBuckets[key].push(m);
+      }
+      if (!centerBuckets[key].length) centerBuckets[key].push(...spinBuckets[key]);
+    }
+  } else {
+    const spinCandidates = [];
+    const centerCandidates = [];
+    const steerCandidates = [];
+
+    if (carId === 'ae86') {
+      source.traverse((o) => {
+        if (/^Circle\.?00[1235]_/.test(o.name)) {
+          spinCandidates.push(o);
+          centerCandidates.push(o);
+        }
+      });
+    } else if (carId === 'rx7') {
+      source.traverse((o) => {
+        if (['FL', 'FR', 'RL', 'RR'].includes(o.name)) {
+          spinCandidates.push(o);
+          centerCandidates.push(o);
+        }
+      });
+    } else if (carId === 'nissan-z') {
+      source.traverse((o) => {
+        if (/^wheel_(FL|FR|RL|RR)_mesh_wheel_/i.test(o.name) && o.isMesh) {
+          spinCandidates.push(o);
+          if (/tire/i.test(o.name)) centerCandidates.push(o);
+        } else if (/^mesh_rotor_/i.test(o.name) && o.isMesh) {
+          spinCandidates.push(o);
+        } else if (/^mesh_(caliper|brake_logo)_/i.test(o.name) && o.isMesh) {
+          steerCandidates.push(o);
+        }
+      });
+    } else if (carId === 'model3') {
+      source.traverse((o) => {
+        if (/^Wheel_Pinwheel_No_Cap_\d+$/.test(o.name)) {
+          spinCandidates.push(o);
+          centerCandidates.push(o);
+        } else if (/^Rotor_Std_[FR]_[LR][FR]_\d+$/.test(o.name)) {
+          spinCandidates.push(o);
+        } else if (/^Caliper_Std_F_[LR]F_\d+$/.test(o.name)) {
+          steerCandidates.push(o);
+        }
+      });
+    } else if (carId === 'c63-dtm') {
+      source.traverse((o) => {
+        if (!o.isMesh) return;
+        if (/STEERING/i.test(o.name)) return;
+        if (/TYRE/i.test(o.name)) {
+          spinCandidates.push(o);
+          centerCandidates.push(o);
+        } else if (/WHEEL|ROTOR/i.test(o.name)) {
+          spinCandidates.push(o);
+        } else if (/BRAKE_CALIPER_FRONT/i.test(o.name)) {
+          steerCandidates.push(o);
+        }
+      });
+    }
+
+    for (const o of spinCandidates) {
+      const k = classifyKey(o);
+      if (k) spinBuckets[k].push(o);
+    }
+    for (const o of centerCandidates) {
+      const k = classifyKey(o);
+      if (k) centerBuckets[k].push(o);
+    }
+    for (const o of steerCandidates) {
+      const k = classifyKey(o);
+      if (k && k.startsWith('F')) steerOnlyBuckets[k].push(o);
+    }
+  }
+
+  // 先用四轮轮胎真实包围盒校准整体接地高度（确保四轮底面贴合 y = 0.000）
+  wrapper.updateMatrixWorld(true);
+  let lowestWheelY = Infinity;
+  for (const key of ['FL', 'FR', 'RL', 'RR']) {
+    const refObjs = centerBuckets[key].length ? centerBuckets[key] : spinBuckets[key];
+    for (const o of refObjs) {
+      tmpBox.setFromObject(o);
+      if (!tmpBox.isEmpty() && tmpBox.min.y < lowestWheelY) lowestWheelY = tmpBox.min.y;
+    }
+  }
+  if (Number.isFinite(lowestWheelY) && Math.abs(lowestWheelY) > 0.0005) {
+    oriented.position.y -= lowestWheelY;
+    // 若是拆分到 wrapper 顶层的子网格（Maybach），同步下移
+    if (carId === 'maybach') {
+      for (const key of ['FL', 'FR', 'RL', 'RR']) {
+        for (const o of spinBuckets[key]) o.position.y -= lowestWheelY;
+      }
+    }
+    wrapper.updateMatrixWorld(true);
+  }
+
+  const pivots = [];
+  const wheelReport = {};
+
+  for (const key of ['FL', 'FR', 'RL', 'RR']) {
+    const spinObjs = spinBuckets[key];
+    if (!spinObjs.length) continue;
+    const refObjs = centerBuckets[key].length ? centerBuckets[key] : spinObjs;
+
+    const mergedRef = new THREE.Box3();
+    for (const o of refObjs) mergedRef.expandByObject(o);
+    if (mergedRef.isEmpty()) continue;
+
+    const worldCenter = mergedRef.getCenter(new THREE.Vector3());
+    const localCenter = wrapper.worldToLocal(worldCenter.clone());
+    const refSize = mergedRef.getSize(new THREE.Vector3());
+    const radius = Math.max(0.24, refSize.y * 0.5);
+
+    const steerPivot = new THREE.Group();
+    steerPivot.name = `wheel_pivot_${key}`;
+    steerPivot.userData.wheelFront = key.startsWith('F');
+    steerPivot.userData.wheelRadius = radius;
+    steerPivot.position.copy(localCenter);
+
+    const spinPivot = new THREE.Group();
+    spinPivot.name = `wheel_spin_${key}`;
+    steerPivot.add(spinPivot);
+
+    wrapper.add(steerPivot);
+    wrapper.updateMatrixWorld(true);
+
+    for (const o of spinObjs) {
+      spinPivot.attach(o);
+    }
+    for (const o of steerOnlyBuckets[key]) {
+      steerPivot.attach(o);
+    }
+
+    // 二次微调单个轮组（防前后轮胎微小制造公差导致的 5~8mm 悬空）
+    wrapper.updateMatrixWorld(true);
+    const checkBox = new THREE.Box3().setFromObject(spinPivot);
+    if (!checkBox.isEmpty() && Math.abs(checkBox.min.y) < 0.025 && checkBox.min.y > 0.002) {
+      steerPivot.position.y -= checkBox.min.y;
+    }
+
+    wrapper.updateMatrixWorld(true);
+    const verifiedBox = new THREE.Box3().setFromObject(spinPivot);
+    wheelReport[key] = {
+      center: steerPivot.position.toArray().map((v) => +v.toFixed(3)),
+      radius: +radius.toFixed(3),
+      minY: +verifiedBox.min.y.toFixed(4),
+      parts: spinObjs.length,
+    };
+
+    pivots.push({ steerPivot, spinPivot, front: key.startsWith('F'), radius });
+  }
+
+  return { pivots, wheelReport };
 }
 
 function buildNormalizedModel(gltfScene, spec) {
@@ -348,7 +667,6 @@ function buildNormalizedModel(gltfScene, spec) {
   oriented.add(source);
   wrapper.add(oriented);
 
-  // 第一次计算包围盒：按最长边（Z 轴车长）归一化，居中 X/Z，接地 min.y = 0
   wrapper.updateMatrixWorld(true);
   const rawBox = new THREE.Box3().setFromObject(wrapper);
   const rawSize = rawBox.getSize(new THREE.Vector3());
@@ -364,98 +682,26 @@ function buildNormalizedModel(gltfScene, spec) {
   oriented.position.y -= scaledBox.min.y;
 
   wrapper.updateMatrixWorld(true);
-  const finalBox = new THREE.Box3().setFromObject(wrapper);
+  const { pivots: wheelPivots, wheelReport } = attachAndCalibrateWheels(wrapper, oriented, source, spec.id);
 
-  // 在单位尺度 wrapper 顶层按真实包围盒中心创建 4 象限轮轴枢轴（彻底规避 FBX 0.01 缩比祖先节点 attach 丢失/偏移）
   wrapper.updateMatrixWorld(true);
-  const wheelPivots = attachWheelPivots(wrapper, source, spec.id);
-
-  // 收集车身边界数据用于贴合灯光与流光带
+  const finalBox = new THREE.Box3().setFromObject(wrapper);
   const bounds = {
     minX: finalBox.min.x,
     maxX: finalBox.max.x,
     minY: finalBox.min.y,
     maxY: finalBox.max.y,
-    minZ: finalBox.min.z, // 车头 (-Z)
-    maxZ: finalBox.max.z, // 车尾 (+Z)
+    minZ: finalBox.min.z,
+    maxZ: finalBox.max.z,
     width: finalBox.max.x - finalBox.min.x,
     height: finalBox.max.y - finalBox.min.y,
     length: finalBox.max.z - finalBox.min.z,
   };
 
-  wrapper.userData = { bounds, tailMats, wheelPivots, carId: spec.id };
+  wrapper.userData = { bounds, tailMats, wheelPivots, wheelReport, carId: spec.id };
   return wrapper;
 }
 
-/** 在单位尺度的顶层 wrapper 下按 4 象限真实包围盒中心安全建立 wheel_pivot_FL/FR/RL/RR */
-function attachWheelPivots(wrapper, source, carId) {
-  const candidates = [];
-  if (carId === 'rx7') {
-    source.traverse((o) => {
-      if (['FL', 'FR', 'RL', 'RR'].includes(o.name)) candidates.push(o);
-    });
-  } else if (carId === 'model3') {
-    source.traverse((o) => {
-      if (/^Wheel_Pinwheel_No_Cap_\d+$/.test(o.name) || /^Rotor_Std_[FR]_[LR][FR]_\d+$/.test(o.name)) {
-        candidates.push(o);
-      }
-    });
-  } else if (carId === 'c63-dtm') {
-    source.traverse((o) => {
-      if (o.isMesh && /WHEEL|TYRE|ROTOR/i.test(o.name) && !/STEERING/i.test(o.name)) {
-        candidates.push(o);
-      }
-    });
-  }
-
-  if (!candidates.length) return [];
-
-  wrapper.updateMatrixWorld(true);
-  const buckets = { FL: [], FR: [], RL: [], RR: [] };
-  const tmpBox = new THREE.Box3();
-  const tmpCtr = new THREE.Vector3();
-
-  for (const obj of candidates) {
-    tmpBox.setFromObject(obj);
-    if (tmpBox.isEmpty()) continue;
-    tmpBox.getCenter(tmpCtr);
-    const localCtr = wrapper.worldToLocal(tmpCtr.clone());
-    const key = `${localCtr.z < 0 ? 'F' : 'R'}${localCtr.x < 0 ? 'L' : 'R'}`;
-    buckets[key].push(obj);
-  }
-
-  const pivots = [];
-  for (const key of ['FL', 'FR', 'RL', 'RR']) {
-    const objs = buckets[key];
-    if (!objs.length) continue;
-
-    const merged = new THREE.Box3();
-    for (const o of objs) merged.expandByObject(o);
-    if (merged.isEmpty()) continue;
-    const worldCenter = merged.getCenter(new THREE.Vector3());
-    const localCenter = wrapper.worldToLocal(worldCenter.clone());
-
-    const steerPivot = new THREE.Group();
-    steerPivot.name = `wheel_pivot_${key}`;
-    steerPivot.userData.wheelFront = key.startsWith('F');
-    steerPivot.position.copy(localCenter);
-
-    const spinPivot = new THREE.Group();
-    spinPivot.name = `wheel_spin_${key}`;
-    steerPivot.add(spinPivot);
-
-    wrapper.add(steerPivot);
-    wrapper.updateMatrixWorld(true);
-    for (const o of objs) {
-      spinPivot.attach(o);
-    }
-
-    pivots.push({ steerPivot, spinPivot, front: key.startsWith('F') });
-  }
-  return pivots;
-}
-
-/** 懒加载并缓存单辆 GLB 车模（返回 Promise<THREE.Group> 原型） */
 export function loadCarPrototype(carId) {
   const spec = getCarSpec(carId);
   if (modelCache.has(spec.id)) return modelCache.get(spec.id);
@@ -479,7 +725,6 @@ export function loadCarPrototype(carId) {
   return p;
 }
 
-/** 克隆已缓存的原型给玩家/AI（复用几何与纹理，零重复下载） */
 function cloneFromPrototype(proto, isAi = false) {
   const clone = proto.clone(true);
   const srcTail = new Set(proto.userData.tailMats || []);
@@ -487,7 +732,6 @@ function cloneFromPrototype(proto, isAi = false) {
   const wheelPivots = [];
 
   if (!isAi) {
-    // 玩家车独立尾灯材质以便刹车动态增亮
     clone.traverse((o) => {
       if (!o.isMesh) return;
       if (Array.isArray(o.material)) {
@@ -507,7 +751,6 @@ function cloneFromPrototype(proto, isAi = false) {
     });
   }
 
-  // 严格按唯一命名匹配 wheel_pivot_FL/FR/RL/RR 与 wheel_spin_*（杜绝坐标错配）
   clone.traverse((o) => {
     if (o.name && o.name.startsWith('wheel_pivot_')) {
       const key = o.name.slice('wheel_pivot_'.length);
@@ -517,6 +760,7 @@ function cloneFromPrototype(proto, isAi = false) {
           steerPivot: o,
           spinPivot: spin,
           front: key.startsWith('F'),
+          radius: o.userData.wheelRadius || 0.33,
         });
       }
     }
@@ -526,12 +770,12 @@ function cloneFromPrototype(proto, isAi = false) {
     bounds: { ...proto.userData.bounds },
     tailMats,
     wheelPivots,
+    wheelReport: proto.userData.wheelReport || {},
     carId: proto.userData.carId,
   };
   return clone;
 }
 
-/** 创建极简占位车身（仅在 GLB 加载瞬间展示，加载完立即替换） */
 function createPlaceholderMesh(color = 0xdce6e4) {
   const g = new THREE.Group();
   const body = new THREE.Mesh(
@@ -549,12 +793,12 @@ function createPlaceholderMesh(color = 0xdce6e4) {
     bounds: { minX: -0.95, maxX: 0.95, minY: 0, maxY: 1.28, minZ: -2.15, maxZ: 2.15, width: 1.9, height: 1.28, length: 4.3 },
     tailMats: [],
     wheelPivots: [],
+    wheelReport: {},
     isPlaceholder: true,
   };
   return g;
 }
 
-/** 创建统一车辆装配 Rig（兼容 6 辆真车 + AI 车辆 + 动态灯光/流光带/轮子控制） */
 export function createCarRig(scene, { isAi = false, aiTint = 0x9ab5c5 } = {}) {
   const root = new THREE.Group();
   const shell = new THREE.Group();
@@ -570,47 +814,59 @@ export function createCarRig(scene, { isAi = false, aiTint = 0x9ab5c5 } = {}) {
   let currentBounds = { ...placeholder.userData.bounds };
   let tailMats = [];
   let wheelPivots = [];
+  let wheelReport = {};
   let currentSpec = CARS[0];
   let headlightsOn = true;
   let flashTimer = 0;
 
-  // 灯光挂载节点（根据车身包围盒动态贴合）
+  // 车底柔化接触阴影（紧贴地面，不随车身侧倾抬起）
+  const contactShadow = new THREE.Mesh(
+    new THREE.PlaneGeometry(2.35, 4.95),
+    new THREE.MeshBasicMaterial({
+      map: getContactShadowTexture(),
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+    })
+  );
+  contactShadow.rotation.x = -Math.PI / 2;
+  contactShadow.position.y = 0.022;
+  root.add(contactShadow);
+
   const fxGroup = new THREE.Group();
   shell.add(fxGroup);
 
-  const beamGeo = new THREE.ConeGeometry(2.5, 20, 12, 1, true);
-  beamGeo.translate(0, -10, 0);
-  beamGeo.rotateX(Math.PI / 2);
-  const beamMat = new THREE.MeshBasicMaterial({
-    map: getBeamTexture(),
-    color: 0xc2e8ff,
+  // 柔和地面前照灯扇形光斑（彻底替代硬质穿帮圆锥喇叭）
+  const roadBeamMat = new THREE.MeshBasicMaterial({
+    map: getRoadBeamTexture(),
+    color: 0xcbeaff,
     transparent: true,
-    opacity: isAi ? 0.08 : 0.15,
+    opacity: isAi ? 0.24 : 0.42,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
-    side: THREE.DoubleSide,
   });
+  const roadBeam = new THREE.Mesh(new THREE.PlaneGeometry(6.8, 22), roadBeamMat);
+  roadBeam.rotation.x = -Math.PI / 2;
+  roadBeam.position.set(0, 0.04, -12.6);
+  root.add(roadBeam);
 
-  const headBeams = [];
   const headFlares = [];
   const tailGlows = [];
 
   for (const side of [-1, 1]) {
-    const beam = new THREE.Mesh(beamGeo, beamMat);
-    fxGroup.add(beam);
-    headBeams.push({ mesh: beam, side });
-
     const flare = new THREE.Sprite(
       new THREE.SpriteMaterial({
         map: getGlowTexture(),
-        color: 0xb8e4ff,
+        color: 0xc4ebff,
         transparent: true,
-        opacity: isAi ? 0.55 : 0.9,
+        opacity: isAi ? 0.48 : 0.78,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       })
     );
-    flare.scale.set(1.15, 0.78, 1);
+    flare.scale.set(0.95, 0.62, 1);
     fxGroup.add(flare);
     headFlares.push({ sprite: flare, side });
 
@@ -619,70 +875,69 @@ export function createCarRig(scene, { isAi = false, aiTint = 0x9ab5c5 } = {}) {
         map: getGlowTexture(),
         color: 0xff2b45,
         transparent: true,
-        opacity: 0.75,
+        opacity: 0.72,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       })
     );
-    tGlow.scale.set(1.3, 0.7, 1);
+    tGlow.scale.set(1.18, 0.62, 1);
     fxGroup.add(tGlow);
     tailGlows.push({ sprite: tGlow, side });
   }
 
-  // 仅玩家车启用真实 SpotLight 与尾灯 PointLight，AI 保持零动态光源省性能
   let headSpot = null;
   let tailLight = null;
   let diffuserLight = null;
   let nitroLight = null;
   if (!isAi) {
-    headSpot = new THREE.SpotLight(0xcbeeff, 220, 125, 0.66, 0.82, 1.45);
+    headSpot = new THREE.SpotLight(0xd4f0ff, 210, 125, 0.64, 0.85, 1.45);
     headSpot.target.position.set(0, 0.05, -34);
     fxGroup.add(headSpot, headSpot.target);
 
-    tailLight = new THREE.PointLight(0xff2942, 7.5, 16, 1.8);
+    tailLight = new THREE.PointLight(0xff2942, 7.2, 16, 1.8);
     fxGroup.add(tailLight);
 
-    diffuserLight = new THREE.PointLight(0xff3048, 2.5, 6, 2);
+    diffuserLight = new THREE.PointLight(0xff3048, 2.4, 6, 2);
     fxGroup.add(diffuserLight);
 
-    nitroLight = new THREE.PointLight(0x45c8ff, 0, 13, 1.8);
+    nitroLight = new THREE.PointLight(0x45d2ff, 0, 16, 1.6);
     fxGroup.add(nitroLight);
   }
 
-  // 排气喷火（EV 改为电光青能量尾焰）
+  // 双层动态排气/电驱喷焰
   const flame = new THREE.Group();
   const flameOuter = new THREE.Mesh(
-    new THREE.ConeGeometry(0.19, 1.05, 8),
+    new THREE.ConeGeometry(0.22, 1.35, 8),
     new THREE.MeshBasicMaterial({
-      color: 0x3ebeff,
+      color: 0x3ec8ff,
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.86,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       toneMapped: false,
     })
   );
   flameOuter.rotation.x = Math.PI / 2;
-  flameOuter.position.z = 0.46;
+  flameOuter.position.z = 0.58;
   const flameInner = new THREE.Mesh(
-    new THREE.ConeGeometry(0.1, 0.6, 8),
+    new THREE.ConeGeometry(0.11, 0.78, 8),
     new THREE.MeshBasicMaterial({
-      color: 0xf0fbff,
+      color: 0xf4fcff,
       transparent: true,
-      opacity: 0.95,
+      opacity: 0.96,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       toneMapped: false,
     })
   );
   flameInner.rotation.x = Math.PI / 2;
-  flameInner.position.z = 0.28;
+  flameInner.position.z = 0.34;
   flame.add(flameOuter, flameInner);
   flame.visible = false;
   fxGroup.add(flame);
 
-  // 动态三角面片尾灯流光带
-  const trailSegments = isAi ? 12 : 22;
+  // 动态柔边尾灯流光带（长度与亮度随氮气/漂移增强）
+  const trailSegments = isAi ? 12 : 26;
   const vertCount = trailSegments * 2 * 6;
   const trailPositions = new Float32Array(vertCount * 3);
   const trailColors = new Float32Array(vertCount * 3);
@@ -694,7 +949,7 @@ export function createCarRig(scene, { isAi = false, aiTint = 0x9ab5c5 } = {}) {
     new THREE.MeshBasicMaterial({
       vertexColors: true,
       transparent: true,
-      opacity: isAi ? 0.55 : 0.82,
+      opacity: isAi ? 0.45 : 0.78,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.DoubleSide,
@@ -707,33 +962,28 @@ export function createCarRig(scene, { isAi = false, aiTint = 0x9ab5c5 } = {}) {
   function fitFxToBounds(b) {
     currentBounds = b;
     const lampX = Math.max(0.55, b.width * 0.34);
-    const frontY = Math.max(0.55, b.height * 0.52);
-    const tailY = Math.max(0.58, b.height * 0.56);
+    const frontY = Math.max(0.54, b.height * 0.5);
+    const tailY = Math.max(0.58, b.height * 0.55);
     const frontZ = b.minZ - 0.04;
     const tailZ = b.maxZ + 0.06;
 
-    for (const h of headBeams) {
-      h.mesh.position.set(h.side * lampX, frontY, frontZ);
-      h.mesh.rotation.x = 0.045;
-    }
+    contactShadow.scale.set(b.width / 1.92, b.length / 4.35, 1);
+    roadBeam.position.set(0, 0.036, frontZ - 10.6);
+
     for (const f of headFlares) {
-      f.sprite.position.set(f.side * lampX, frontY + 0.02, frontZ - 0.06);
+      f.sprite.position.set(f.side * lampX, frontY + 0.02, frontZ - 0.05);
     }
     for (const tg of tailGlows) {
-      tg.sprite.position.set(fToX(tg.side, lampX), tailY, tailZ + 0.05);
+      tg.sprite.position.set(tg.side * lampX, tailY, tailZ + 0.05);
     }
     if (headSpot) {
-      headSpot.position.set(0, frontY + 0.15, frontZ + 0.1);
+      headSpot.position.set(0, frontY + 0.16, frontZ + 0.1);
       headSpot.target.position.set(0, 0.05, frontZ - 32);
     }
     if (tailLight) tailLight.position.set(0, tailY, tailZ + 0.65);
     if (diffuserLight) diffuserLight.position.set(0, 0.28, tailZ + 0.18);
-    if (nitroLight) nitroLight.position.set(-lampX * 0.65, 0.42, tailZ + 0.4);
-    flame.position.set(-lampX * 0.65, 0.38, tailZ - 0.04);
-  }
-
-  function fToX(side, x) {
-    return side * x;
+    if (nitroLight) nitroLight.position.set(-lampX * 0.65, 0.42, tailZ + 0.45);
+    flame.position.set(-lampX * 0.62, 0.36, tailZ - 0.02);
   }
 
   fitFxToBounds(currentBounds);
@@ -745,36 +995,35 @@ export function createCarRig(scene, { isAi = false, aiTint = 0x9ab5c5 } = {}) {
     modelSlot.add(inst);
     tailMats = inst.userData.tailMats || [];
     wheelPivots = inst.userData.wheelPivots || [];
+    wheelReport = inst.userData.wheelReport || {};
     fitFxToBounds(inst.userData.bounds || currentBounds);
-
-    // 区分 EV 电光青尾焰 vs 燃油蓝白回火
-    flameOuter.material.color.setHex(spec.isEv ? 0x2cf0e6 : 0x3ebeff);
+    flameOuter.material.color.setHex(spec.isEv ? 0x2cf0e6 : 0x3ec8ff);
   }
 
-  function setLightState({ brake = false, drift = false, boost = false } = {}, dt = 0.016) {
+  function setLightState({ brake = false, drift = false, boost = false, turboBurst = false } = {}, dt = 0.016) {
     if (flashTimer > 0) flashTimer = Math.max(0, flashTimer - dt);
     const flashBoost = flashTimer > 0 ? 1 + (flashTimer / 0.28) * 1.45 : 1;
 
     const beamVis = headlightsOn || flashTimer > 0;
-    for (const h of headBeams) h.mesh.visible = beamVis;
+    roadBeam.visible = beamVis;
+    roadBeamMat.opacity = (isAi ? 0.22 : 0.4) * (flashTimer > 0 ? 1.45 : 1);
     for (const f of headFlares) {
       f.sprite.visible = beamVis;
-      f.sprite.scale.setScalar((isAi ? 0.9 : 1.15) * (flashTimer > 0 ? 1.55 : 1));
+      f.sprite.scale.setScalar((isAi ? 0.78 : 0.96) * (flashTimer > 0 ? 1.5 : 1));
     }
     if (headSpot) {
-      headSpot.intensity = beamVis ? 225 * flashBoost : 0;
+      headSpot.intensity = beamVis ? 215 * flashBoost : 0;
     }
 
     const tailMul = headlightsOn ? 1 : 0.62;
-    const scaleX = brake ? 1.9 : drift ? 1.55 : 1.25;
-    const scaleY = brake ? 0.98 : drift ? 0.84 : 0.68;
-    const op = (brake ? 1.0 : drift ? 0.88 : 0.68) * tailMul;
+    const scaleX = brake ? 1.85 : boost || turboBurst ? 1.65 : drift ? 1.48 : 1.18;
+    const scaleY = brake ? 0.94 : boost || turboBurst ? 0.86 : drift ? 0.78 : 0.62;
+    const op = (brake ? 1.0 : boost || turboBurst ? 0.94 : drift ? 0.85 : 0.64) * tailMul;
     for (const tg of tailGlows) {
       tg.sprite.scale.set(scaleX, scaleY, 1);
       tg.sprite.material.opacity = op;
     }
 
-    // 真车尾灯材质自发光增亮
     const targetEmissive = brake ? 3.2 : drift ? 2.1 : 1.05 * tailMul;
     for (let i = 0; i < tailMats.length; i++) {
       const m = tailMats[i];
@@ -787,7 +1036,7 @@ export function createCarRig(scene, { isAi = false, aiTint = 0x9ab5c5 } = {}) {
     }
 
     if (tailLight) {
-      const target = (brake ? 22 : drift ? 14 : 7.5) * tailMul;
+      const target = (brake ? 22 : drift ? 14 : 7.2) * tailMul;
       tailLight.intensity += (target - tailLight.intensity) * 0.25;
     }
     if (diffuserLight) {
@@ -795,8 +1044,8 @@ export function createCarRig(scene, { isAi = false, aiTint = 0x9ab5c5 } = {}) {
       diffuserLight.intensity += (targetD - diffuserLight.intensity) * 0.25;
     }
     if (nitroLight) {
-      const targetN = boost ? 18 : 0;
-      nitroLight.intensity += (targetN - nitroLight.intensity) * 0.3;
+      const targetN = boost || turboBurst ? 24 : 0;
+      nitroLight.intensity += (targetN - nitroLight.intensity) * 0.32;
     }
   }
 
@@ -805,43 +1054,50 @@ export function createCarRig(scene, { isAi = false, aiTint = 0x9ab5c5 } = {}) {
     if (triggerFlash && on) flashTimer = 0.28;
   }
 
+  /** 按物理线速度 v / r 精准滚动四轮，前轮随转向角摆动 */
   function updateWheels(speedKmh, steeringRad, dt) {
     if (!wheelPivots.length) return;
-    // 车辆朝 -Z 行驶，向前滚动对应绕 X 轴负方向旋转
-    const spinDelta = -speedKmh * dt * 0.048;
+    const vMetersPerSec = speedKmh / 3.6;
     for (let i = 0; i < wheelPivots.length; i++) {
       const wp = wheelPivots[i];
-      wp.spinPivot.rotation.x += spinDelta;
+      const rad = wp.radius || 0.33;
+      // 车头朝 -Z 行进，滚动绕 +X 负方向
+      wp.spinPivot.rotation.x -= (vMetersPerSec / rad) * dt;
       if (wp.front) {
-        wp.steerPivot.rotation.y = -steeringRad * 0.34;
+        wp.steerPivot.rotation.y = -steeringRad * 0.42;
       }
     }
   }
 
-  function updateTrails(history, { visible = false, boost = false, brake = false, drift = false, overdrive = false } = {}) {
+  function updateTrails(history, { visible = false, boost = false, brake = false, drift = false, overdrive = false, turboBurst = false } = {}) {
     trails.visible = visible && history.length >= 2;
     if (!trails.visible) return;
     const lampX = Math.max(0.55, currentBounds.width * 0.34);
     const tailZ = currentBounds.maxZ + 0.06;
-    const baseHalfW = overdrive ? 0.24 : brake ? 0.175 : drift ? 0.155 : boost ? 0.135 : 0.11;
+    const energized = boost || turboBurst || overdrive;
+    const activeSegs = energized ? trailSegments : drift || brake ? Math.min(trailSegments, 18) : Math.min(trailSegments, 9);
+    const baseHalfW = overdrive ? 0.21 : boost || turboBurst ? 0.17 : brake ? 0.14 : drift ? 0.125 : 0.068;
 
-    // 暴走流光（卡拍 PERFECT）切为金红/霓虹亮色
-    const r0 = overdrive ? 1.0 : currentSpec.isEv && boost ? 0.18 : 1.0;
-    const g0 = overdrive ? 0.56 : currentSpec.isEv && boost ? 0.92 : boost ? 0.12 : brake ? 0.04 : 0.06;
-    const b0 = overdrive ? 0.16 : currentSpec.isEv && boost ? 1.0 : boost ? 0.14 : brake ? 0.06 : 0.08;
+    const r0 = overdrive ? 1.0 : turboBurst ? 0.36 : boost ? (currentSpec.isEv ? 0.18 : 0.95) : 0.95;
+    const g0 = overdrive ? 0.62 : turboBurst ? 0.92 : boost ? (currentSpec.isEv ? 0.94 : 0.28) : brake ? 0.05 : 0.08;
+    const b0 = overdrive ? 0.18 : turboBurst ? 1.0 : boost ? (currentSpec.isEv ? 1.0 : 0.42) : brake ? 0.08 : 0.1;
+
+    const intensityScale = energized ? 1.15 : drift ? 0.82 : 0.34;
 
     let ptr = 0;
     for (let side = 0; side < 2; side++) {
       const shift = side === 0 ? lampX : -lampX;
       for (let i = 0; i < trailSegments; i++) {
-        const a = history[Math.min(i, history.length - 1)];
-        const b = history[Math.min(i + 1, history.length - 1)];
-        const t0 = 1 - i / trailSegments;
-        const t1 = 1 - (i + 1) / trailSegments;
-        const w0 = 0.015 + (baseHalfW - 0.015) * t0;
-        const w1 = 0.015 + (baseHalfW - 0.015) * t1;
-        const c0 = t0 * t0;
-        const c1 = t1 * t1;
+        const idxA = Math.min(i, activeSegs - 1, history.length - 1);
+        const idxB = Math.min(i + 1, activeSegs - 1, history.length - 1);
+        const a = history[idxA];
+        const b = history[idxB];
+        const t0 = i < activeSegs ? 1 - i / activeSegs : 0;
+        const t1 = i + 1 < activeSegs ? 1 - (i + 1) / activeSegs : 0;
+        const w0 = 0.012 + (baseHalfW - 0.012) * t0;
+        const w1 = 0.012 + (baseHalfW - 0.012) * t1;
+        const c0 = t0 * t0 * intensityScale;
+        const c1 = t1 * t1 * intensityScale;
 
         const ca = Math.cos(a.heading);
         const sa = Math.sin(a.heading);
@@ -895,6 +1151,8 @@ export function createCarRig(scene, { isAi = false, aiTint = 0x9ab5c5 } = {}) {
     trailSegments,
     get bounds() { return currentBounds; },
     get spec() { return currentSpec; },
+    get wheelCount() { return wheelPivots.length; },
+    get wheelReport() { return wheelReport; },
     get headlightsOn() { return headlightsOn; },
     get flashActive() { return flashTimer > 0; },
     applyLoadedModel,

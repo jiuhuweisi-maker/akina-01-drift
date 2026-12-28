@@ -231,6 +231,12 @@ let inTunnelNow = false;
 let lastDriftDir = 0;
 let lastDriftEndTime = -10;
 let transitionCooldown = 0;
+let driftDuration = 0;
+let driftCharge = 0; // 连续漂移蓄能 [0..1]，收漂出弯触发涡轮爆发
+let turboBurstTimer = 0;
+let turboBurstPower = 0;
+let turboFovPunch = 0;
+let wallHitCooldown = 0;
 let playerRank = 1;
 let blindAttack = false;
 let gimmickEnabled = true;
@@ -447,6 +453,12 @@ function reset() {
   lastDriftDir = 0;
   lastDriftEndTime = -10;
   transitionCooldown = 0;
+  driftDuration = 0;
+  driftCharge = 0;
+  turboBurstTimer = 0;
+  turboBurstPower = 0;
+  turboFovPunch = 0;
+  wallHitCooldown = 0;
   playerRank = 1;
   blindAttack = false;
   overdriveTimer = 0;
@@ -465,7 +477,7 @@ function reset() {
   audio.boostPressure = 0;
 
   const p = roadAt(s);
-  playerCar.root.position.set(p.x + p.rightX * offset, p.y + 0.03, p.z + p.rightZ * offset);
+  playerCar.root.position.set(p.x + p.rightX * offset, p.y + 0.015, p.z + p.rightZ * offset);
   playerCar.root.rotation.y = yaw;
   playerCar.shell.rotation.set(0, 0, 0);
   playerCar.flame.visible = false;
@@ -702,7 +714,7 @@ function updateAiRacers(dt) {
     const driftBias = THREE.MathUtils.clamp(-road.curvature * 14, -0.36, 0.36);
     ai.yaw = lerpAngle(ai.yaw, p.heading + driftBias, 1 - Math.exp(-5.2 * dt));
 
-    ai.rig.root.position.set(p.x + p.rightX * ai.offset, p.y + 0.03, p.z + p.rightZ * ai.offset);
+    ai.rig.root.position.set(p.x + p.rightX * ai.offset, p.y + 0.015, p.z + p.rightZ * ai.offset);
     ai.rig.root.rotation.y = ai.yaw;
     ai.rig.shell.rotation.z = THREE.MathUtils.damp(ai.rig.shell.rotation.z, -driftBias * 0.14, 5, dt);
     ai.rig.updateWheels(ai.speed, driftBias * 1.4, dt);
@@ -732,11 +744,12 @@ function updatePhysics(dt, isSlowMo = false) {
   const handbrake = pressed('Space', 'brake');
   const gas = isSlowMo ? 0 : (pressed('KeyW', 'ArrowUp', 'gas') || (isTouch() && autoGas && !manualBrake) ? 1 : 0);
   const brake = isSlowMo ? 0 : manualBrake ? 1 : 0;
-  const boost = !isSlowMo && pressed('ShiftLeft', 'ShiftRight', 'boost') && boostEnergy > 0.04;
+  const boost = !isSlowMo && pressed('ShiftLeft', 'ShiftRight', 'boost') && boostEnergy > 0.03;
   isBoosting = boost;
   const input = isSlowMo ? 0 : (pressed('KeyD', 'ArrowRight', 'right') ? 1 : 0) - (pressed('KeyA', 'ArrowLeft', 'left') ? 1 : 0);
 
-  steering = THREE.MathUtils.damp(steering, input, input !== 0 ? 8.5 : 10.5, dt);
+  // 丝滑响应的转向阻尼：入弯干脆，松手干净回中
+  steering = THREE.MathUtils.damp(steering, input, input !== 0 ? 10.5 : 13.0, dt);
 
   // 车型专属平衡机制
   let gimmickSpdMul = 1.0;
@@ -745,7 +758,7 @@ function updatePhysics(dt, isSlowMo = false) {
   if (gimmickEnabled && !isSlowMo) {
     const latG = Math.abs(lateral) / 6.5;
     if (selectedCarId === 'ae86') {
-      const spill = (latG > 1.25 ? (latG - 1.25) * 14 : 0) + (brake ? 11 : 0);
+      const spill = (latG > 1.32 ? (latG - 1.32) * 12 : 0) + (brake ? 9 : 0);
       gimmickVal = THREE.MathUtils.clamp(gimmickVal - spill * dt, 0, 100);
       if (gimmickVal <= 0.1 && gimmickCooldown <= 0) {
         combo *= 0.85;
@@ -754,56 +767,88 @@ function updatePhysics(dt, isSlowMo = false) {
         notify('TOFU SPILLED  //  水洒了 -15% 连击', true);
       }
     } else if (selectedCarId === 'maybach') {
-      const wake = (latG > 1.05 ? (latG - 1.05) * 18 : 0) + (brake ? 13 : 0);
-      const calm = latG < 0.85 && !brake ? 3.5 : 0;
+      const wake = (latG > 1.12 ? (latG - 1.12) * 16 : 0) + (brake ? 11 : 0);
+      const calm = latG < 0.88 && !brake ? 4.0 : 0;
       gimmickVal = THREE.MathUtils.clamp(gimmickVal + (calm - wake) * dt, 0, 100);
       if (gimmickVal < 15 && gimmickCooldown <= 0) {
         gimmickCooldown = 3.2;
         notify('VIP AWAKE  //  老板皱眉了', true);
       }
     } else if (selectedCarId === 'model3') {
-      const drain = (boost ? 14 : 0) + (gas ? (speed / 220) * 3.8 : 0);
-      const regen = (!gas || brake || isDrifting) ? (brake ? 13 : isDrifting ? 10 : 5.2) : 0;
+      const drain = (boost ? 13 : 0) + (gas ? (speed / 225) * 3.5 : 0);
+      const regen = (!gas || brake || isDrifting) ? (brake ? 13 : isDrifting ? 11 : 5.5) : 0;
       gimmickVal = THREE.MathUtils.clamp(gimmickVal + (regen - drain) * dt, 0, 100);
-      if (gimmickVal < 12) gimmickSpdMul = 0.84;
+      if (gimmickVal < 12) gimmickSpdMul = 0.86;
     } else {
       turboVentTimer = Math.max(0, turboVentTimer - dt);
-      const heat = (boost ? 22 : 0) + (isDrifting ? 13 : 0) + (gas && speed > 110 ? 5.5 : 0);
-      const cool = (boost ? 0 : 9) + (turboVentTimer > 0 ? 28 : 0);
+      const heat = (boost ? 20 : 0) + (isDrifting ? 12 : 0) + (gas && speed > 115 ? 5.0 : 0);
+      const cool = (boost ? 0 : 9.5) + (turboVentTimer > 0 ? 28 : 0);
       gimmickVal = THREE.MathUtils.clamp(gimmickVal + (heat - cool) * dt, 0, 100);
       if (gimmickVal >= 98 && turboVentTimer <= 0) {
-        turboVentTimer = 1.6;
+        turboVentTimer = 1.5;
         audio.triggerBov(0.85);
         notify('TURBO OVERHEAT  //  泄压降温', true);
       }
-      if (gimmickVal >= 62 && gimmickVal <= 92 && turboVentTimer <= 0) {
+      if (gimmickVal >= 60 && gimmickVal <= 94 && turboVentTimer <= 0) {
         gimmickDriftMul = 1.25;
       }
     }
   }
 
-  const maxSpdEff = ph.maxSpeed * (blindAttack ? 1.1 : 1.0) * gimmickSpdMul;
-  const accel = gas ? ph.accel : 1.6;
-  const boostAccel = boost ? ph.boostAccel : 0;
-  speed += (accel + boostAccel - (speed * 0.088 + speed * speed * 0.00033) - (brake ? 50 : 0) - (handbrake ? 11.5 : 0)) * dt;
+  turboBurstTimer = Math.max(0, turboBurstTimer - dt);
+  const inTurboBurst = turboBurstTimer > 0 && !isSlowMo;
+  const boostCeilingBonus = boost ? 26 : inTurboBurst ? 18 * turboBurstPower : 0;
+  const maxSpdEff = ph.maxSpeed * (blindAttack ? 1.1 : 1.0) * gimmickSpdMul + boostCeilingBonus;
+  const accel = gas ? ph.accel : 2.2;
+  const boostAccel = (boost ? ph.boostAccel : 0) + (inTurboBurst ? ph.boostAccel * 0.72 * turboBurstPower : 0);
+  const driftDrag = isDrifting && gas ? 4.5 : 0;
+  speed += (accel + boostAccel - (speed * 0.082 + speed * speed * 0.0003) - (brake ? 54 : 0) - (handbrake ? 9.5 : 0) - driftDrag) * dt;
   speed = THREE.MathUtils.clamp(speed, 0, maxSpdEff);
 
   const road = roadAt(s);
+  const fwdMs = Math.max(3, speed / 3.6);
   let difference = THREE.MathUtils.euclideanModulo(yaw - road.heading + Math.PI, Math.PI * 2) - Math.PI;
+
+  // 识别起漂/反打救车：横向滑移方向与玩家转向输入相反即反打稳角
   const slipDir = Math.sign(lateral);
-  const isCounterSteer = Math.abs(lateral) > 3.2 && steering * slipDir > 0.15;
-  const turnForce = steering * (ph.turnBase + speed * ph.turnSpeedFactor) * (handbrake ? ph.handbrakeTurnMul : 1.0);
-  const alignment = handbrake ? ph.alignHandbrake : isCounterSteer ? ph.alignNormal * 0.62 : ph.alignNormal;
-  yaw += (-turnForce - difference * alignment) * dt;
+  const absLat = Math.abs(lateral);
+  const isCounterSteer = absLat > 2.6 && steering * slipDir > 0.1;
+
+  // 真实赛道曲率带动的过弯车身转向辅助 + 温和离心感（绝不生硬抽搐）
+  const curveFollow = road.curvature * fwdMs * (handbrake ? 0.52 : 0.78);
+  const steerGain = ph.turnBase + Math.min(180, speed) * ph.turnSpeedFactor;
+  const steerScale = handbrake ? ph.handbrakeTurnMul : isCounterSteer ? 0.74 : 1.0;
+  const turnForce = steering * steerGain * steerScale;
+
+  const alignRate = handbrake
+    ? ph.alignHandbrake
+    : isCounterSteer
+      ? ph.alignNormal * 0.56
+      : Math.abs(steering) < 0.08
+        ? ph.alignNormal * 1.32
+        : ph.alignNormal;
+
+  yaw += (curveFollow - turnForce - difference * alignRate) * dt;
   difference = THREE.MathUtils.euclideanModulo(yaw - road.heading + Math.PI, Math.PI * 2) - Math.PI;
-  // 限制最大偏航角避免旋转失控
-  if (Math.abs(difference) > 1.08) {
-    yaw = road.heading + Math.sign(difference) * 1.08;
-    difference = Math.sign(difference) * 1.08;
+
+  // 软限制最大漂移横滑角 ±0.82 rad (~47°)，防突然失控打转
+  const maxSlipYaw = 0.82;
+  if (Math.abs(difference) > maxSlipYaw) {
+    yaw = road.heading + Math.sign(difference) * maxSlipYaw;
+    difference = Math.sign(difference) * maxSlipYaw;
   }
 
-  const targetLateral = -Math.sin(difference) * (speed / 3.6) * (handbrake ? 1.42 : 1.02);
-  lateral = THREE.MathUtils.damp(lateral, targetLateral, handbrake ? ph.latDampHandbrake : isCounterSteer ? ph.latDampNormal * 0.68 : ph.latDampNormal, dt);
+  const driftGain = ph.driftGain || 1.15;
+  const centrifugal = speed > 52 ? -road.curvature * fwdMs * fwdMs * 0.16 : 0;
+  const targetLateral = -Math.sin(difference) * fwdMs * (handbrake ? 1.34 * driftGain : 0.96 * driftGain) + centrifugal;
+  const latDamp = handbrake
+    ? ph.latDampHandbrake
+    : isCounterSteer
+      ? ph.latDampNormal * 0.72
+      : Math.abs(steering) < 0.08
+        ? ph.latDampNormal * 1.25
+        : ph.latDampNormal;
+  lateral = THREE.MathUtils.damp(lateral, THREE.MathUtils.clamp(targetLateral, -18, 18), latDamp, dt);
 
   // 排水渠挂轮
   const absOff = Math.abs(offset);
@@ -815,16 +860,16 @@ function updatePhysics(dt, isSlowMo = false) {
   isGutter = inGutterZone && (offSign * curvSign >= 0 || Math.abs(road.curvature) > 0.008);
 
   if (isGutter && !isSlowMo) {
-    lateral = THREE.MathUtils.damp(lateral, -offSign * 0.65, 2.2, dt);
-    speed = Math.min(ph.maxSpeed, speed + 3.2 * dt);
+    lateral = THREE.MathUtils.damp(lateral, -offSign * 0.55, 2.5, dt);
+    speed = Math.min(maxSpdEff, speed + 4.2 * dt);
     audio.updateGutter(0.95, speed);
-    addTrauma(dt * 0.22);
+    addTrauma(dt * 0.18);
   } else {
     audio.updateGutter(0, speed);
   }
 
   // 沿闭环前进并更新圈数扇区
-  const forwardStep = Math.max(0, (speed / 3.6) * Math.max(0.32, Math.cos(difference))) * dt;
+  const forwardStep = Math.max(0, fwdMs * Math.max(0.52, Math.cos(difference * 0.85))) * dt;
   totalS += forwardStep;
   s = wrapS(totalS, trackLen);
   offset += lateral * dt;
@@ -839,66 +884,76 @@ function updatePhysics(dt, isSlowMo = false) {
   tangentDir.set(-Math.sin(pNext.heading), 0.1, -Math.cos(pNext.heading)).normalize();
 
   collisionCooldown = Math.max(0, collisionCooldown - dt);
+  wallHitCooldown = Math.max(0, wallHitCooldown - dt);
   scrapeSparkTimer = Math.max(0, scrapeSparkTimer - dt);
   isScraping = false;
-  const wallLimit = rh - 0.75;
+  const wallLimit = rh - 0.78;
   if (Math.abs(offset) > wallLimit) {
     const side = Math.sign(offset);
-    const impactSpeed = Math.abs(lateral);
-    offset = side * wallLimit;
+    const intoWall = lateral * side;
     const sparkVel = wheelVel.set(tangentDir.x * Math.max(6, speed / 4.2) - side * pNext.rightX * 2.5, 1.6, tangentDir.z * Math.max(6, speed / 4.2) - side * pNext.rightZ * 2.5);
     sparkOrigin.copy(roadPos(s, side * (rh + 0.15), 0.56));
 
-    if (!isSlowMo && impactSpeed >= 5.2 && collisionCooldown <= 0) {
-      lateral = -side * Math.max(2.6, impactSpeed * 0.34);
-      yaw = lerpAngle(yaw, pNext.heading + side * 0.14, 0.55);
-      speed *= 0.74;
-      collisionCooldown = 0.65;
-      addTrauma(0.6);
-      effects.spark(sparkOrigin, sparkVel, 14, 1.35);
-      audio.playImpact(Math.min(1.15, impactSpeed / 7.5));
-      notify('GUARDRAIL  //  撞击减速', true);
+    if (!isSlowMo && intoWall >= 4.8 && collisionCooldown <= 0) {
+      offset = side * (wallLimit - 0.34);
+      lateral = -side * Math.max(4.4, intoWall * 0.48);
+      yaw = lerpAngle(yaw, pNext.heading + side * 0.11, 0.78);
+      speed = Math.max(Math.min(speed, 58), speed * 0.72);
+      collisionCooldown = 0.58;
+      wallHitCooldown = 0.7;
+      driftCharge = 0;
+      driftDuration = 0;
+      addTrauma(0.55);
+      effects.spark(sparkOrigin, sparkVel, 16, 1.35);
+      audio.playImpact(Math.min(1.15, intoWall / 7.5));
+      notify('GUARDRAIL  //  弹离减速', true);
       if (gimmickEnabled && (selectedCarId === 'ae86' || selectedCarId === 'maybach')) {
-        gimmickVal = Math.max(0, gimmickVal - 22);
+        gimmickVal = Math.max(0, gimmickVal - 20);
       }
       bankCombo();
     } else {
       isScraping = !isSlowMo;
-      lateral = -side * Math.min(1.6, Math.max(0.6, impactSpeed * 0.25));
-      yaw = lerpAngle(yaw, pNext.heading + side * 0.06, Math.min(1, dt * 8));
-      speed *= 1 - dt * 0.36;
+      offset = side * (wallLimit - 0.12);
+      lateral = -side * Math.max(1.25, Math.abs(intoWall) * 0.32);
+      yaw = lerpAngle(yaw, pNext.heading + side * 0.05, Math.min(1, dt * 12));
+      speed *= 1 - dt * 0.22;
       if (!isSlowMo && scrapeSparkTimer <= 0) {
-        scrapeSparkTimer = 0.04;
-        effects.spark(sparkOrigin, sparkVel, 4, 0.9);
+        scrapeSparkTimer = 0.045;
+        effects.spark(sparkOrigin, sparkVel, 4, 0.85);
         audio.playScrape(Math.min(1, 0.35 + speed / 200));
-        addTrauma(0.08);
+        addTrauma(0.06);
       }
-      if (!isSlowMo && collisionCooldown <= 0) notify('WALL TAP  //  贴墙擦过');
+      if (!isSlowMo && collisionCooldown <= 0) notify('WALL TAP  //  贴墙擦过 +35%');
     }
   }
 
-  const angle = Math.abs(Math.atan2(lateral, Math.max(3, speed / 3.6))) * (180 / Math.PI);
-  const drifting = !isSlowMo && angle > 6.8 && speed > 42 && (Math.abs(steering) > 0.12 || handbrake);
+  const angle = Math.abs(Math.atan2(lateral, fwdMs)) * (180 / Math.PI);
+  const drifting = !isSlowMo && angle > 6.5 && speed > 44 && (Math.abs(steering) > 0.1 || handbrake || Math.abs(difference) > 0.16);
   transitionCooldown = Math.max(0, transitionCooldown - dt);
 
   if (drifting) {
+    driftDuration += dt;
+    const chargeRate = (isGutter ? 0.88 : 0.66) * (1 + Math.min(0.6, angle / 42));
+    driftCharge = Math.min(1, driftCharge + chargeRate * dt);
+
     const dir = Math.sign(lateral) || 1;
     let isTransition = false;
-    if (lastDriftDir !== 0 && dir !== lastDriftDir && elapsed - lastDriftEndTime <= 1.6 && angle > 10 && speed > 48 && transitionCooldown <= 0) {
+    if (lastDriftDir !== 0 && dir !== lastDriftDir && elapsed - lastDriftEndTime <= 1.7 && angle > 9.5 && speed > 48 && transitionCooldown <= 0) {
       isTransition = true;
-      multiplier = Math.min(6, multiplier + 0.4);
-      combo += 360 * multiplier;
-      boostEnergy = Math.min(1, boostEnergy + 0.12);
-      transitionCooldown = 1.1;
-      notify('TRANSITION  //  钟摆连漂', true);
+      multiplier = Math.min(6, multiplier + 0.45);
+      combo += 420 * multiplier;
+      boostEnergy = Math.min(1, boostEnergy + 0.16);
+      driftCharge = Math.min(1, driftCharge + 0.34);
+      transitionCooldown = 1.05;
+      notify('TRANSITION  //  钟摆连漂 +NITRO', true);
     }
     if (rhythmMode && beatJudgeCooldown <= 0 && (!wasDriftingPrev || isTransition)) {
       const deltaMs = audio.getBeatDeltaMs();
       if (deltaMs <= 140) {
         beatJudgeCooldown = 0.36;
         overdriveTimer = 1.35;
-        speed = Math.min(maxSpdEff + 20, speed + 20);
-        boostEnergy = Math.min(1, boostEnergy + 0.26);
+        speed = Math.min(maxSpdEff + 22, speed + 20);
+        boostEnergy = Math.min(1, boostEnergy + 0.28);
         combo += 520 * multiplier;
         audio.playBeatConfirm(true);
         showBeatJudge('perfect');
@@ -907,7 +962,7 @@ function updatePhysics(dt, isSlowMo = false) {
         beatJudgeCooldown = 0.36;
         overdriveTimer = 0.72;
         speed = Math.min(maxSpdEff + 10, speed + 10);
-        boostEnergy = Math.min(1, boostEnergy + 0.14);
+        boostEnergy = Math.min(1, boostEnergy + 0.15);
         combo += 240 * multiplier;
         audio.playBeatConfirm(false);
         showBeatJudge('good');
@@ -916,20 +971,37 @@ function updatePhysics(dt, isSlowMo = false) {
     }
     lastDriftDir = dir;
     lastDriftEndTime = elapsed;
+  } else if (wasDriftingPrev && !isSlowMo) {
+    // 核心正反馈闭环：连续漂移蓄能 → 干净回正出弯瞬间触发涡轮爆发（EXIT TURBO）
+    if (driftDuration >= 0.4 && driftCharge >= 0.26 && speed > 52) {
+      const tier = driftCharge >= 0.72 ? 2 : 1;
+      turboBurstPower = tier === 2 ? 1.18 : 0.82;
+      turboBurstTimer = tier === 2 ? 1.5 : 0.95;
+      speed = Math.min(maxSpdEff + 20, speed + (tier === 2 ? 22 : 13));
+      boostEnergy = Math.min(1, boostEnergy + (tier === 2 ? 0.26 : 0.15));
+      flameTime = Math.max(flameTime, tier === 2 ? 0.6 : 0.35);
+      turboFovPunch = reduceMotion ? 0 : (tier === 2 ? 5.2 : 3.2);
+      addTrauma(tier === 2 ? 0.2 : 0.1);
+      audio.playTurboSurge(tier);
+      notify(tier === 2 ? 'MAX EXIT TURBO  //  满蓄出弯爆发!' : 'EXIT TURBO  //  出弯涡轮加速!', true);
+    }
+    driftDuration = 0;
+    driftCharge = 0;
   }
+
   wasDriftingPrev = drifting;
   beatJudgeCooldown = Math.max(0, beatJudgeCooldown - dt);
   overdriveTimer = Math.max(0, overdriveTimer - dt);
   isDrifting = drifting;
 
-  const recharge = drifting ? (isGutter ? 0.16 : 0.11) : 0.036;
-  if (!isSlowMo) boostEnergy = THREE.MathUtils.clamp(boostEnergy + (boost ? -0.19 : recharge) * dt, 0, 1);
+  const recharge = drifting ? (isGutter ? 0.24 : 0.16) : 0.032;
+  if (!isSlowMo) boostEnergy = THREE.MathUtils.clamp(boostEnergy + (boost ? -0.22 : recharge) * dt, 0, 1);
 
   if (drifting) {
     const bonusMul = (isGutter ? 2.15 : isScraping ? 1.35 : 1.0) * (blindAttack ? 1.4 : 1.0) * gimmickDriftMul;
-    multiplier = Math.min(6, multiplier + dt * (isGutter ? 0.72 : 0.34) * (blindAttack ? 1.4 : 1.0));
-    combo += dt * (18 + angle * 5.1) * bonusMul * multiplier;
-    comboHold = 1.9;
+    multiplier = Math.min(6, multiplier + dt * (isGutter ? 0.76 : 0.38) * (blindAttack ? 1.4 : 1.0));
+    combo += dt * (20 + angle * 5.6) * bonusMul * multiplier;
+    comboHold = 2.0;
     if (isGutter) {
       if (Math.random() < dt * 16) {
         const gp = roadPos(s, offSign * (rh - 0.7), 0.14);
@@ -954,23 +1026,24 @@ function updatePhysics(dt, isSlowMo = false) {
   if (gear > lastGear && speed > 28 && !getCarSpec(selectedCarId).isEv) flameTime = Math.max(flameTime, 0.14);
   lastGear = gear;
 
-  if (boost) { flameTime = Math.max(flameTime, 0.12); addTrauma(dt * 0.14); }
+  const energizedBoost = boost || inTurboBurst;
+  if (energizedBoost) { flameTime = Math.max(flameTime, 0.14); addTrauma(dt * 0.1); }
   else if (!gas && speed > 68 && flameTime < 0.04 && !getCarSpec(selectedCarId).isEv) flameTime = 0.04;
 
-  audio.update(speed, gas, drifting ? angle : 0, gear, boost, rpmNorm);
+  audio.update(speed, gas, drifting ? angle : 0, gear, energizedBoost, rpmNorm);
   audio.setEnvironment({ inTunnel: inTunnelNow, comboMul: multiplier, playing: !isSlowMo });
 
   playerCar.flame.visible = flameTime > 0 && speed > 42;
-  const fScale = boost ? 0.95 + Math.random() * 0.75 : 0.65 + Math.random() * 0.35;
-  playerCar.flame.scale.set(fScale, fScale, fScale * (boost ? 1.35 : 1));
+  const fScale = energizedBoost ? 1.1 + Math.random() * 0.7 : 0.65 + Math.random() * 0.35;
+  playerCar.flame.scale.set(fScale, fScale, fScale * (energizedBoost ? 1.55 : 1));
   flameTime = Math.max(0, flameTime - dt);
 
   const p = roadAt(s);
-  playerCar.root.position.set(p.x + p.rightX * offset, p.y + 0.03, p.z + p.rightZ * offset);
+  playerCar.root.position.set(p.x + p.rightX * offset, p.y + 0.015, p.z + p.rightZ * offset);
   playerCar.root.rotation.y = yaw;
-  playerCar.shell.rotation.z = THREE.MathUtils.damp(playerCar.shell.rotation.z, -steering * ph.rollFactor - lateral * 0.011, 5.5, dt);
-  playerCar.shell.rotation.x = THREE.MathUtils.damp(playerCar.shell.rotation.x, brake ? -ph.pitchFactor : boost ? ph.pitchFactor * 0.85 : gas ? ph.pitchFactor * 0.45 : 0, 4.5, dt);
-  playerCar.setLightState({ brake: brake > 0 || handbrake, drift: drifting, boost }, dt);
+  playerCar.shell.rotation.z = THREE.MathUtils.damp(playerCar.shell.rotation.z, -steering * ph.rollFactor - lateral * 0.01, 5.5, dt);
+  playerCar.shell.rotation.x = THREE.MathUtils.damp(playerCar.shell.rotation.x, brake ? -ph.pitchFactor : energizedBoost ? ph.pitchFactor * 0.95 : gas ? ph.pitchFactor * 0.45 : 0, 4.5, dt);
+  playerCar.setLightState({ brake: brake > 0 || handbrake, drift: drifting, boost, turboBurst: inTurboBurst }, dt);
   playerCar.updateWheels(speed, steering, dt);
 
   skidTimer += dt;
@@ -1057,7 +1130,7 @@ function updatePhysics(dt, isSlowMo = false) {
     tailHistory.unshift({ x: playerCar.root.position.x, y: playerCar.root.position.y + Math.max(0.55, playerCar.bounds.height * 0.56), z: playerCar.root.position.z, heading: yaw });
     if (tailHistory.length > playerCar.trailSegments + 1) tailHistory.pop();
   }
-  playerCar.updateTrails(tailHistory, { visible: speed > 40, boost, brake: brake > 0 || handbrake, drift: drifting, overdrive: overdriveTimer > 0 });
+  playerCar.updateTrails(tailHistory, { visible: speed > 40, boost, brake: brake > 0 || handbrake, drift: drifting, overdrive: overdriveTimer > 0, turboBurst: inTurboBurst });
 
   // 记录单圈最优轨迹与 Ghost 关键帧
   if (mode === 'timeattack' && !isSlowMo) {
@@ -1130,7 +1203,20 @@ function updateHUD(angle = 0, gear = 1, drifting = false) {
   const boostEl = $('boostFill');
   if (boostEl) {
     boostEl.style.width = `${Math.round(boostEnergy * 100)}%`;
-    boostEl.classList.toggle('active', isBoosting);
+    boostEl.classList.toggle('active', isBoosting || turboBurstTimer > 0);
+  }
+  const boostRow = boostEl?.closest('.boost-row');
+  if (boostRow) boostRow.classList.toggle('ready', boostEnergy >= 0.35 && !isBoosting);
+  if ($('nitroLabel')) {
+    $('nitroLabel').textContent = turboBurstTimer > 0 ? 'TURBO' : isBoosting ? 'BOOST!' : boostEnergy >= 0.35 ? 'NITRO READY' : 'NITRO';
+  }
+
+  // 速度线反馈（氮气 / 出弯涡轮爆发 / 高速冲刺）
+  const sl = $('speedLines');
+  if (sl) {
+    const energized = state === 'playing' && (isBoosting || turboBurstTimer > 0 || speed > 198);
+    sl.classList.toggle('active', energized && !reduceMotion);
+    sl.classList.toggle('subtle', energized && reduceMotion);
   }
 
   if (mode === 'race' && $('rankBadge')) {
@@ -1168,12 +1254,30 @@ function updateHUD(angle = 0, gear = 1, drifting = false) {
   $('comboPoints').textContent = String(Math.round(combo)).padStart(4, '0');
   $('multiplier').textContent = `×${multiplier.toFixed(1)}`;
   $('driftAngle').textContent = `DRIFT ANGLE ${String(Math.round(angle)).padStart(2, '0')}°`;
-  $('comboBar').style.width = `${Math.max(0, comboHold / 1.9) * 100}%`;
+  $('comboBar').style.width = `${Math.max(0, comboHold / 2.0) * 100}%`;
   $('combo').classList.toggle('active', drifting || comboHold > 0);
+  if ($('driftRank')) {
+    $('driftRank').textContent = combo >= 4500 ? 'LEGENDARY DRIFT' : combo >= 2000 ? 'APEX MASTER' : combo >= 750 ? 'SUPER DRIFT' : 'DRIFT CHAIN';
+  }
+  $('exitChargeTag')?.classList.toggle('hidden', !(isDrifting && driftCharge >= 0.36));
 
   const cornerInfo = lookAheadCorner(s, selectedMapId);
   const arrowTxt = cornerInfo.severity === 'straight' ? '↑' : cornerInfo.dir === 'L' ? (cornerInfo.severity === 'hairpin' ? '<<<' : '<<') : (cornerInfo.severity === 'hairpin' ? '>>>' : '>>');
   $('cornerName').textContent = `${arrowTxt} ${cornerInfo.callout}`;
+
+  // 前方中/急弯清晰入弯引导提示
+  const alertEl = $('cornerAlert');
+  if (alertEl) {
+    const showAlert = state === 'playing' && (cornerInfo.severity === 'hairpin' || cornerInfo.severity === 'drift') && cornerInfo.peakDist >= 24 && cornerInfo.peakDist <= 155;
+    alertEl.classList.toggle('show', showAlert);
+    alertEl.classList.toggle('hairpin', cornerInfo.severity === 'hairpin');
+    if (showAlert) {
+      const dirCN = cornerInfo.dir === 'L' ? '左' : '右';
+      $('cornerArrow').textContent = cornerInfo.dir === 'L' ? (cornerInfo.severity === 'hairpin' ? '<<<' : '<<') : (cornerInfo.severity === 'hairpin' ? '>>>' : '>>');
+      $('cornerAlertTitle').textContent = cornerInfo.severity === 'hairpin' ? `前方急${dirCN}发卡弯` : `前方长弧${dirCN}漂弯`;
+      $('cornerAlertSub').textContent = `${Math.round(cornerInfo.peakDist)}M · ${cornerInfo.severity === 'hairpin' ? '重刹 + SPACE 起漂' : '轻点方向蓄能漂移'}`;
+    }
+  }
   drawMap();
 }
 
@@ -1360,21 +1464,22 @@ function updateCamera(dt, t, renderS, renderOffset, renderYaw) {
 
   const fwdSpd = Math.max(1.5, speed / 3.6);
   const slipAngle = Math.atan2(lateral, fwdSpd);
-  const velHeading = road.heading - slipAngle * 0.35;
-  const targetHeading = lerpAngle(velHeading, renderYaw, 0.15);
-  camHeading = lerpAngle(camHeading, targetHeading, expAlpha(6.2, dt));
+  const velHeading = road.heading - slipAngle * 0.28;
+  const targetHeading = lerpAngle(velHeading, renderYaw, 0.16);
+  camHeading = lerpAngle(camHeading, targetHeading, expAlpha(5.6, dt));
 
-  const ahead = roadAt(renderS + 42);
+  const ahead = roadAt(renderS + 38);
   const aheadDiff = THREE.MathUtils.euclideanModulo(ahead.heading - road.heading + Math.PI, Math.PI * 2) - Math.PI;
-  const curveShift = THREE.MathUtils.clamp(aheadDiff * 10, -4.2, 4.2);
+  const curveShift = THREE.MathUtils.clamp(aheadDiff * 8.2, -3.2, 3.2);
 
+  const energized = isBoosting || turboBurstTimer > 0;
   const isNear = camMode === 'near';
   const follow = isNear
-    ? (mobile ? 9.4 : 6.4 + Math.min(0.9, speed / 220))
-    : (mobile ? 13.8 : 9.6 + Math.min(1.4, speed / 170) + (isBoosting ? 0.75 : 0));
+    ? (mobile ? 9.2 : 6.4 + Math.min(0.85, speed / 220) + (energized ? 0.55 : 0))
+    : (mobile ? 13.4 : 9.4 + Math.min(1.25, speed / 180) + (energized ? 0.95 : 0));
   const height = isNear
-    ? (mobile ? 3.2 : 2.35 + Math.min(0.25, speed / 320))
-    : (mobile ? 4.9 : 3.9 + Math.min(0.35, speed / 300));
+    ? (mobile ? 3.1 : 2.35 + Math.min(0.2, speed / 340))
+    : (mobile ? 4.7 : 3.8 + Math.min(0.3, speed / 320));
 
   desiredCamera.set(
     p.x + Math.sin(camHeading) * follow,
@@ -1382,32 +1487,33 @@ function updateCamera(dt, t, renderS, renderOffset, renderYaw) {
     p.z + Math.cos(camHeading) * follow
   );
   desiredLook.set(
-    p.x - Math.sin(camHeading) * (mobile ? 10 : 15) + road.rightX * curveShift,
-    p.y + (isNear ? 1.0 : 1.22),
-    p.z - Math.cos(camHeading) * (mobile ? 10 : 15) + road.rightZ * curveShift
+    p.x - Math.sin(camHeading) * (mobile ? 10 : 15.5) + road.rightX * curveShift,
+    p.y + (isNear ? 1.02 : 1.24),
+    p.z - Math.cos(camHeading) * (mobile ? 10 : 15.5) + road.rightZ * curveShift
   );
 
-  camera.position.lerp(desiredCamera, expAlpha(isNear ? 8.5 : 6.8, dt));
-  lookTarget.lerp(desiredLook, expAlpha(9.2, dt));
+  camera.position.lerp(desiredCamera, expAlpha(isNear ? 8.2 : 6.4, dt));
+  lookTarget.lerp(desiredLook, expAlpha(8.8, dt));
 
-  const shakeScale = reduceMotion ? 0.2 : 1.0;
+  const shakeScale = reduceMotion ? 0.18 : 0.85;
   if (trauma > 0) {
     const amt = trauma * trauma * shakeScale;
-    const dx = THREE.MathUtils.clamp(Math.sin(t * 79) * amt * 0.14, -0.09, 0.09);
-    const dy = THREE.MathUtils.clamp(Math.cos(t * 93) * amt * 0.09, -0.06, 0.06);
+    const dx = THREE.MathUtils.clamp(Math.sin(t * 79) * amt * 0.12, -0.08, 0.08);
+    const dy = THREE.MathUtils.clamp(Math.cos(t * 93) * amt * 0.08, -0.05, 0.05);
     camera.position.x += dx;
     camera.position.y += dy;
-    trauma = Math.max(0, trauma - dt * 2.0);
+    trauma = Math.max(0, trauma - dt * 2.2);
   }
   camera.lookAt(lookTarget);
 
-  const maxRoll = reduceMotion ? 0 : 0.026;
-  const targetRoll = THREE.MathUtils.clamp(-steering * 0.022, -maxRoll, maxRoll);
+  const maxRoll = reduceMotion ? 0 : 0.022;
+  const targetRoll = THREE.MathUtils.clamp(-steering * 0.018, -maxRoll, maxRoll);
   camRoll = THREE.MathUtils.lerp(camRoll, targetRoll, expAlpha(5.2, dt));
   if (Math.abs(camRoll) > 0.0002) camera.rotateZ(camRoll);
 
-  const baseFov = (mobile ? (isNear ? 78 : 80) : (isNear ? 66 : 70)) + beatFovPunch;
-  camera.fov = THREE.MathUtils.lerp(camera.fov, Math.min(92, baseFov + Math.max(0, speed - 75) * 0.08 + (isBoosting ? 4.2 : 0)), expAlpha(3.0, dt));
+  const baseFov = (mobile ? (isNear ? 76 : 79) : (isNear ? 65 : 69)) + beatFovPunch + turboFovPunch;
+  const boostFov = isBoosting ? 5.6 : turboBurstTimer > 0 ? 4.2 : 0;
+  camera.fov = THREE.MathUtils.lerp(camera.fov, Math.min(92, baseFov + Math.max(0, speed - 78) * 0.078 + boostFov), expAlpha(3.6, dt));
   camera.updateProjectionMatrix();
 }
 
@@ -1474,7 +1580,7 @@ function frame(now) {
     renderYaw = lerpAngle(prevYaw, yaw, alpha);
 
     const rp = roadAt(renderS);
-    playerCar.root.position.set(rp.x + rp.rightX * renderOffset, rp.y + 0.03, rp.z + rp.rightZ * renderOffset);
+    playerCar.root.position.set(rp.x + rp.rightX * renderOffset, rp.y + 0.015, rp.z + rp.rightZ * renderOffset);
     playerCar.root.rotation.y = renderYaw;
 
     if (state === 'playing') {
@@ -1488,9 +1594,9 @@ function frame(now) {
     if (finishTimer <= 0) showResult();
   } else if (state === 'menu') {
     const p = roadAt(s);
-    playerCar.root.position.set(p.x, p.y + 0.03, p.z);
+    playerCar.root.position.set(p.x, p.y + 0.015, p.z);
     playerCar.root.rotation.y = p.heading;
-    playerCar.shell.rotation.z = Math.sin(t * 0.9) * 0.008;
+    playerCar.shell.rotation.z = Math.sin(t * 0.9) * 0.006;
     playerCar.setLightState({ brake: false, drift: false, boost: false }, dt);
     prevTotalS = totalS; prevOffset = offset; prevYaw = p.heading;
     renderS = s; renderOffset = offset; renderYaw = p.heading;
@@ -1503,6 +1609,7 @@ function frame(now) {
     if (beatJudgeTimer <= 0) $('beatJudge')?.classList.remove('show');
   }
   beatFovPunch = THREE.MathUtils.lerp(beatFovPunch, 0, expAlpha(7.5, dt));
+  turboFovPunch = THREE.MathUtils.lerp(turboFovPunch, 0, expAlpha(4.8, dt));
 
   if (rhythmMode) {
     const phase = audio.getBeatPhase();
@@ -1615,7 +1722,19 @@ $('motionToggle')?.addEventListener('click', () => {
   syncPrefsUI();
 });
 
-/** 三级降级安全复制（兼容 HTTP 非安全源） */
+/** 三级降级安全复制（兼容 HTTP / 局域网非安全上下文，100% 带弹窗兜底） */
+function openCopyFallbackModal(text, hint) {
+  const modal = $('copyModal');
+  const inp = $('copyModalInput');
+  const h = $('copyModalHint');
+  if (h && hint) h.textContent = hint;
+  if (modal && inp) {
+    inp.value = text;
+    modal.classList.remove('hidden');
+    requestAnimationFrame(() => { inp.focus(); inp.select(); });
+  }
+}
+
 async function copyTextSafe(text) {
   if (window.isSecureContext && navigator.clipboard?.writeText) {
     try {
@@ -1623,6 +1742,7 @@ async function copyTextSafe(text) {
       return 'clipboard';
     } catch {}
   }
+  let execOk = false;
   try {
     const ta = document.createElement('textarea');
     ta.value = text;
@@ -1632,28 +1752,37 @@ async function copyTextSafe(text) {
     ta.focus();
     ta.select();
     ta.setSelectionRange(0, text.length);
-    const ok = document.execCommand('copy');
+    execOk = !!document.execCommand('copy');
     document.body.removeChild(ta);
-    if (ok) return 'execCommand';
   } catch {}
-  const modal = $('copyModal');
-  const inp = $('copyModalInput');
-  if (modal && inp) {
-    inp.value = text;
-    modal.classList.remove('hidden');
-    requestAnimationFrame(() => { inp.focus(); inp.select(); });
-  }
-  return 'manual';
+  if (execOk && window.isSecureContext) return 'execCommand';
+  openCopyFallbackModal(
+    text,
+    execOk
+      ? '已尝试写入剪贴板（非 HTTPS 环境如未生效，可点一键复制或按 Ctrl+C）：'
+      : '当前非 HTTPS 环境限制自动复制，请点击一键复制或按 Ctrl+C：'
+  );
+  return execOk ? 'execCommand+modal' : 'manual';
 }
 
 $('copyModalClose')?.addEventListener('click', () => $('copyModal')?.classList.add('hidden'));
+$('copyModalSelectBtn')?.addEventListener('click', () => {
+  const inp = $('copyModalInput');
+  if (!inp) return;
+  inp.focus();
+  inp.select();
+  inp.setSelectionRange(0, inp.value.length);
+  let ok = false;
+  try { ok = !!document.execCommand('copy'); } catch {}
+  notify(ok ? '已复制 Ghost 分享链接' : '已全选链接，请按 Ctrl+C 复制', true);
+});
 
 $('copyGhostBtn')?.addEventListener('click', async () => {
   if (!lastGhostCode) { notify('暂无可分享的跑圈记录', true); return; }
   const url = buildGhostShareUrl(lastGhostCode, selectedMapId, selectedCarId);
   const via = await copyTextSafe(url);
-  if (via === 'manual') notify('请按 Ctrl+C 复制分享链接', true);
-  else notify('已复制 Ghost 分享链接', true);
+  if (via === 'clipboard' || via === 'execCommand') notify('已复制 Ghost 分享链接', true);
+  else notify('已打开 Ghost 分享链接弹窗', true);
 });
 $('importGhostBtn')?.addEventListener('click', () => {
   const input = window.prompt('粘贴 Ghost 分享链接或挑战码：', '');
@@ -1719,6 +1848,8 @@ window.__AKINA__ = {
       multiplier,
       boostEnergy,
       drifting: isDrifting,
+      driftCharge,
+      turboBurstTimer,
       gutter: isGutter,
       inTunnel: inTunnelNow,
       elapsed,
@@ -1728,7 +1859,13 @@ window.__AKINA__ = {
       drawCalls: renderer.info.render.calls,
       triangles: renderer.info.render.triangles,
       autoGas,
+      wheelCount: playerCar.wheelCount,
+      wheelReport: playerCar.wheelReport,
+      lastGhostCodeReady: !!lastGhostCode,
     };
+  },
+  testCopyFallback(sampleUrl = 'http://198.18.0.1:4173/?ghost=TEST_DEMO') {
+    openCopyFallbackModal(sampleUrl, '非 HTTPS 兜底复制弹窗实测：');
   },
   // 供自动化自检与实机定位截图使用
   setInput(code, down) {

@@ -1,9 +1,10 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover"/><meta name="theme-color" content="#07101d"/><title>AKINA 01 // 雨夜漂移环线</title><link rel="preconnect" href="https://fonts.googleapis.com"/><link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@400;500;600;700;800;900&family=Noto+Sans+SC:wght@400;500;700;900&display=swap" rel="stylesheet"/></head><body>
 <div id="game"></div>
-<div class="vignette"></div><div class="grain"></div><div id="flashFx" class="flash-fx"></div>
+<div class="vignette"></div><div class="grain"></div><div id="speedLines" class="speed-lines"></div><div id="flashFx" class="flash-fx"></div>
 <div id="hud" class="hidden">
   <div class="topbar"><div class="brand"><span class="diamond">◆</span> AKINA <b>01</b><span class="slash"> / </span><small>CIRCUIT DRIFT</small></div><div class="topright"><span id="rankBadge" class="rank-badge hidden">POS 1 / 3</span><span id="modeLabel">TIME ATTACK</span><button id="camBtn" aria-label="切换视角" title="切换视角 (C)">CAM</button><button id="mute" aria-label="切换声音">♫ ON</button><button id="pause" aria-label="暂停">Ⅱ</button></div></div>
+  <div id="cornerAlert" class="corner-alert"><span id="cornerArrow">&gt;&gt;&gt;</span><div><b id="cornerAlertTitle">发卡右弯</b><small id="cornerAlertSub">90M · 减速起漂</small></div></div>
   <div class="race-meta">
     <div class="lap-row"><span class="lap-badge" id="lapBadge">LAP 1 / 3</span><span class="total-time" id="totalTime">TOTAL 00:00.00</span></div>
     <div class="eyebrow">单圈计时 <span>CURRENT LAP</span></div>
@@ -15,14 +16,14 @@
     <div class="gimmick-hud hidden" id="gimmickHud"><span id="gimmickLabel">TOFU WATER</span><div class="gimmick-bar"><i id="gimmickFill" style="width:100%"></i></div><em id="gimmickVal">100%</em></div>
   </div>
   <div class="corner"><div class="eyebrow">CIRCUIT MAP <span>コース図</span></div><canvas id="minimap" width="196" height="126"></canvas><div class="corner-name" id="cornerName">01 / 山顶起终点直道</div></div>
-  <div class="combo" id="combo"><div class="combo-title">DRIFT CHAIN</div><div><span id="comboPoints">0000</span><em id="multiplier">×1.0</em></div><div class="combo-bar"><i id="comboBar"></i></div><small id="driftAngle">DRIFT ANGLE 00°</small></div>
-  <div class="speed"><div class="speed-line"><span id="speedNum">000</span><div><b>KM/H</b><small>GEAR <span id="gear">1</span></small></div></div><div class="tach"><div id="tachFill"></div></div><div class="boost-row"><span>NITRO</span><div class="boost-bar"><i id="boostFill"></i></div></div><div class="speed-footer"><span>雨 NIGHT</span><span id="condition">WET ASPHALT</span></div></div>
+  <div class="combo" id="combo"><div class="combo-title"><span id="driftRank">DRIFT CHAIN</span><em id="exitChargeTag" class="exit-tag hidden">EXIT TURBO READY</em></div><div><span id="comboPoints">0000</span><em id="multiplier">×1.0</em></div><div class="combo-bar"><i id="comboBar"></i></div><small id="driftAngle">DRIFT ANGLE 00°</small></div>
+  <div class="speed"><div class="speed-line"><span id="speedNum">000</span><div><b>KM/H</b><small>GEAR <span id="gear">1</span></small></div></div><div class="tach"><div id="tachFill"></div></div><div class="boost-row"><span id="nitroLabel">NITRO</span><div class="boost-bar"><i id="boostFill"></i></div></div><div class="speed-footer"><span>雨 NIGHT</span><span id="condition">WET ASPHALT</span></div></div>
   <div class="control-hint">WASD 驾驶 &nbsp;·&nbsp; SPACE 手刹 &nbsp;·&nbsp; SHIFT 氮气 &nbsp;·&nbsp; L 关灯盲跑 &nbsp;·&nbsp; C 视角 &nbsp;·&nbsp; R 重开 &nbsp;·&nbsp; F3 性能</div>
   <div class="beat-strip hidden" id="beatStrip"><div class="beat-target"></div><i class="beat-tick l" id="beatL1"></i><i class="beat-tick r" id="beatR1"></i><i class="beat-tick l" id="beatL2"></i><i class="beat-tick r" id="beatR2"></i><span>128 BPM</span></div>
 </div>
 <div id="beatJudge" class="beat-judge"></div>
 <div class="toast" id="toast"></div>
-<div id="copyModal" class="copy-modal hidden"><div class="copy-modal-card"><b>复制 Ghost 分享链接</b><small>当前环境限制自动复制，请按 Ctrl+C 复制：</small><input id="copyModalInput" type="text" readonly/><button id="copyModalClose" class="chip selected" type="button">关闭</button></div></div>
+<div id="copyModal" class="copy-modal hidden"><div class="copy-modal-card"><b>复制 Ghost 分享链接</b><small id="copyModalHint">当前为非 HTTPS 预览环境，可点击下方按钮或按 Ctrl+C 复制：</small><input id="copyModalInput" type="text" readonly/><div class="copy-modal-actions"><button id="copyModalSelectBtn" class="chip selected" type="button">一键复制 / 全选</button><button id="copyModalClose" class="chip" type="button">关闭</button></div></div></div>
 <div id="touch" class="hidden"><div class="touch-left"><button data-control="left" aria-label="左转">‹</button><button data-control="right" aria-label="右转">›</button></div><div class="touch-right-wrap"><div class="touch-mini-row"><button id="lightBtn" class="auto-gas-btn active" type="button">LIGHT</button><button id="autoGasBtn" class="auto-gas-btn active" type="button">AUTO GAS: ON</button></div><div class="touch-right"><button data-control="brake" class="handbrake">DRIFT</button><button data-control="boost" class="boost">BOOST</button><button id="touchMainBtn" data-control="slow" class="gas is-brake">BRAKE</button></div></div></div>
 <div id="perfHud" class="perf-hud hidden">FPS 60</div>
 

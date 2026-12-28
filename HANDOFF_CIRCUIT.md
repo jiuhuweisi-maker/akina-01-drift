@@ -48,4 +48,33 @@
 
 ## 第二阶段：驾驶手感、核心爽感、Ghost 兜底与 6 车车轮校准
 
+### 核心改动
+1. **6 台车 `.glb` 车轮全量贴地与旋转校准 (`src/cars.js`)**：
+   - 修复重大误匹配 Bug：旧 `isTailMaterialName` 含宽泛 `brake` 正则，误把 Model 3 `Brakes`、Nissan Z `brake_rotor/caliper` 刷成 3.2 倍强自发光红灯；现严格限定为真实尾灯材质，彻底消除轮毂发红光穿帮。
+   - **全部 6 车均具备 4 轮精确同心旋转 + 前轮转向**（此前仅 3 车有效）：
+     - `ae86`：绑定 `Circle001/002/003/005` 4 轮；
+     - `rx7`：绑定 `FL/FR/RL/RR` 4 轮；
+     - `nissan-z`：绑定 `wheel_*` + `mesh_rotor_*` 滚转，前轮 `caliper/brake_logo` 随 `steerPivot` 转向；
+     - `model3`：绑定 `Wheel_Pinwheel_No_Cap_*` + `Rotor_Std_*` 同心滚转，前轮 `Caliper_Std_F_*` 随转向；
+     - `c63-dtm`：严格以 `TYRE` 几何中心为轴心绑定 4 组 `TYRE + WHEEL + ROTOR`，前轮 `BRAKE_CALIPER_FRONT` 随转向；
+     - `maybach`：编写 `splitMergedWheelMeshes()`，在归一化坐标下按 4 象限将合并的 `Disk/Monoblock/Profiel02/Tyre_Side` 网格精准拆分为 4 个独立轮组。
+   - 统一以 4 轮轮胎实测最低点归零贴地（全部 6 车 24 轮 `minY ∈ [0, 0.0009m]`），并加入车底柔化**接触阴影**、替换硬质锥形大灯为全向羽化地面前照灯光斑。
+2. **驾驶手感与核心正反馈闭环 (`src/main.js`, `src/audio.js`, `index.html`, `src/style.css`)**：
+   - 融合真实弯道曲率离心感与反打稳角阻尼，限制最大横滑偏航角 `±0.82 rad` 杜绝突然抽搐打转。
+   - 重写护栏碰撞回弹：重撞即刻弹离 `0.34m` 并拉正车头保留 ≥58 km/h 车速，轻擦温柔推离 `0.12m` 爆火星保留连击，彻底杜绝粘墙卡死。
+   - 新增「**连续漂移蓄能 → 出弯 EXIT TURBO 涡轮爆发**」正反馈闭环（自动 1/2 档出弯推背 + `audio.playTurboSurge` 音效 + 尾焰/青白拖影 + 动态 FOV 微拉 + 屏幕边缘速度线 + `NITRO READY` 提示）。
+   - 新增中上方**前方弯道入弯预警条**（`#cornerAlert`，提前 24–155m 提示急弯/长弧方向、距离与操作建议），并与 Toast 错层零重叠。
+   - 优化追尾镜头平滑跟随，按行驶速度矢量为主、轻混 16% 车身偏航，降低侧倾与抖动避免晃晕。
+3. **Ghost 非 HTTPS 复制弹窗兜底 (`src/main.js`, `index.html`)**：
+   - `copyTextSafe()` 在非安全上下文下自动弹出带自动全选 + 一键复制按钮的 `#copyModal` 兜底弹窗，确保局域网 HTTP 预览也能稳定分享。
+
+### 第二阶段实机验证结果
+- 生产构建：`npm run build` 通过（957ms），零警告新增、零报错。
+- 6 车贴地与枢轴实测（`WHEEL_SUMMARY`）：全部 6 台车 `wheelCount === 4`，`FL/FR/RL/RR` `minY` 均为 `0`（C63 后轮 `0.0009m`），车库实机截图 `docs/screenshots/stage2/car_*.png` 肉眼核验通过。
+- 手感与 UI 实机验证：零控制台报错；入弯预警与 Toast 错层清晰、钟摆连漂与撞墙弹离流畅不卡死、非 HTTPS 复制弹窗实机可见可用。
+
+---
+
+## 第三阶段：场景视觉彻底重做（优先赛博涩谷，再润色秋名山）
+
 > 进行中…

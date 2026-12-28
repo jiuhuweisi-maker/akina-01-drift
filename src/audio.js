@@ -615,6 +615,30 @@ export class AudioEngine {
     osc.stop(t + 0.12);
   }
 
+  playTurboSurge(tier = 1) {
+    if (!this.ctx || !this.master) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(180 + tier * 50, t);
+    osc.frequency.exponentialRampToValueAtTime(520 + tier * 160, t + 0.28);
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(900 + tier * 250, t);
+    bp.Q.value = 2.4;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.linearRampToValueAtTime(0.18 + tier * 0.04, t + 0.04);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.42);
+    osc.connect(bp).connect(g).connect(this.sfxBus);
+    osc.start(t);
+    osc.stop(t + 0.45);
+    if (this.profile.kind !== 'ev') {
+      this.triggerBackfire(0.55 + tier * 0.15);
+    }
+  }
+
   playLapChime(isBest = false, isFinal = false) {
     if (!this.ctx || !this.master) return;
     const ctx = this.ctx;
