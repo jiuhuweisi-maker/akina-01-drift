@@ -36,6 +36,14 @@ import {
   getUpgradeSnapshot,
 } from './upgrades.js';
 import { createEventManager } from './events.js';
+import {
+  getRecordedAiList,
+  saveRecordedAi,
+  clearRecordedAi,
+  exportRecordedAiJson,
+  importRecordedAiJson,
+  sampleRecordedAi,
+} from './aiRecorder.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -64,9 +72,14 @@ $('game').appendChild(renderer.domElement);
 // 全局状态
 let selectedMapId = 'akina';
 let selectedCarId = 'ae86';
-let mode = 'timeattack'; // 'timeattack' | 'race'
+let mode = 'timeattack'; // 'timeattack' | 'race' | 'record_ai'
 let totalLaps = 3;
 let aiCount = 2;
+let aiDifficulty = 'pro'; // 'rookie' | 'pro' | 'ace'
+let useRecordedAi = true;
+let aiRecFrames = [];
+let aiRecTimer = 0;
+let lastRecordedEntry = null;
 let state = 'menu';
 let last = performance.now();
 let elapsed = 0;
@@ -133,35 +146,38 @@ function spawnAiRacers() {
   clearAiRacers();
   if (mode !== 'race') return;
   const trackLen = getTrackLength();
+  const recordedList = useRecordedAi ? getRecordedAiList(selectedMapId) : [];
   const pool = AI_LIGHT_POOL.filter((id) => id !== selectedCarId);
-  const chosenIds = [];
-  for (let i = 0; i < aiCount; i++) {
-    chosenIds.push(pool[i % pool.length] || 'ae86');
-  }
   const tints = [0x5ed4ff, 0xff7096, 0xffcb68];
+
   for (let i = 0; i < aiCount; i++) {
-    const cid = chosenIds[i];
+    const rec = recordedList[i] || null;
+    const cid = rec ? rec.carId : (pool[i % pool.length] || 'ae86');
     const spec = getCarSpec(cid);
     const rig = createCarRig(scene, { isAi: true, aiTint: tints[i % tints.length] });
-    const startTotalS = 10 + i * 10;
+    const startTotalS = rec ? (rec.frames[0]?.[1] ?? (8 + i * 9)) : (8 + i * 9);
     const startS = wrapS(startTotalS, trackLen);
-    const startOff = (i % 2 === 0 ? 1 : -1) * 2.1;
+    const startOff = rec ? (rec.frames[0]?.[2] ?? ((i % 2 === 0 ? 1 : -1) * 2.1)) : ((i % 2 === 0 ? 1 : -1) * 2.1);
     const ai = {
       id: i,
       carId: cid,
-      name: spec.shortName,
+      name: rec ? `★${rec.name}` : spec.shortName,
+      recorded: rec,
       rig,
       totalS: startTotalS,
       s: startS,
       lap: 1,
       offset: startOff,
       targetOffset: startOff,
-      speed: 64,
+      speed: 72,
       yaw: roadAt(startS).heading,
       lateral: 0,
       history: [],
       trailClock: 0,
-      skill: 0.96 + i * 0.04,
+      skill: 0.98 + i * 0.035,
+      boostEnergy: 0.72 + i * 0.08,
+      boosting: false,
+      boostCooldown: 0,
       finished: false,
       finishTime: 0,
       wasAhead: true,
@@ -216,6 +232,24 @@ function refreshMenuMeta() {
   if ($('statGrip')) $('statGrip').style.width = `${stats.grip}%`;
   if ($('statBoost')) $('statBoost').style.width = `${stats.boost}%`;
   renderUpgradePanel();
+  syncRecordedAiUI();
+}
+
+function syncRecordedAiUI() {
+  const list = getRecordedAiList(selectedMapId);
+  const btn = $('useRecordedAiToggle');
+  if (btn) {
+    btn.textContent = list.length > 0
+      ? (useRecordedAi ? `亲录AI: 开 (${list.length}条)` : `亲录AI: 关 (${list.length}条)`)
+      : '亲录AI: 0条';
+    btn.classList.toggle('selected', useRecordedAi && list.length > 0);
+  }
+  const startBtn = $('start');
+  if (startBtn) {
+    startBtn.innerHTML = mode === 'record_ai'
+      ? '开始录制 AI <span>REC 1 LAP ↗</span>'
+      : '点火出发 <span>START ↗</span>';
+  }
 }
 
 function renderUpgradePanel() {
@@ -294,6 +328,21 @@ let shockTimer = 0;
 let runCredits = 0;
 let activeEventBanner = null;
 let touchSteerHold = 0;
+let wasBoostingPrev = false;
+let nitroLockoutTimer = 0;
+let nitroEmptyFlashTimer = 0;
+let nitroKickTimer = 0;
+let nitroEmptyClickCooldown = 0;
+let nitroEmptyCount = 0;
+// 二阶弹簧-阻尼悬架物理状态（模拟真实车身侧倾、重刹点头、氮气坐尾与路面颗粒颠簸）
+let suspRoll = 0;
+let suspRollVel = 0;
+let suspPitch = 0;
+let suspPitchVel = 0;
+let suspHeave = 0;
+let suspHeaveVel = 0;
+let prevSpeed = 64;
+let roadBumpPhase = 0;
 let apexHits = 0;
 let padHits = 0;
 let overtakes = 0;
@@ -536,6 +585,23 @@ function reset() {
   runCredits = 0;
   activeEventBanner = null;
   touchSteerHold = 0;
+  wasBoostingPrev = false;
+  nitroLockoutTimer = 0;
+  nitroEmptyFlashTimer = 0;
+  nitroKickTimer = 0;
+  nitroEmptyClickCooldown = 0;
+  nitroEmptyCount = 0;
+  suspRoll = 0;
+  suspRollVel = 0;
+  suspPitch = 0;
+  suspPitchVel = 0;
+  suspHeave = 0;
+  suspHeaveVel = 0;
+  prevSpeed = 64;
+  roadBumpPhase = 0;
+  aiRecFrames = [];
+  aiRecTimer = 0;
+  lastRecordedEntry = null;
   apexCooldowns.clear();
   padCooldowns.clear();
   eventManager.reset(selectedMapId);
@@ -571,6 +637,7 @@ function reset() {
   playerCar.root.position.set(p.x + p.rightX * offset, p.y + 0.015, p.z + p.rightZ * offset);
   playerCar.root.rotation.y = yaw;
   playerCar.shell.rotation.set(0, 0, 0);
+  playerCar.shell.position.y = 0;
   playerCar.flame.visible = false;
   playerCar.setLightState({ brake: false, drift: false, boost: false }, 0.016);
   playerCar.updateTrails(tailHistory, { visible: false });
@@ -595,9 +662,17 @@ function start() {
   $('hud').classList.remove('hidden');
   $('touch').classList.toggle('hidden', !isTouch());
   const mapName = getActiveMap().name;
-  $('modeLabel').textContent = mode === 'race' ? `${mapName} · VS ${aiCount} AI` : `${mapName} · TIME ATTACK`;
+  const diffLabel = aiDifficulty === 'ace' ? '车神' : aiDifficulty === 'rookie' ? '新秀' : '老手';
+  $('modeLabel').textContent = mode === 'record_ai'
+    ? `${mapName} · REC AI (1 LAP)`
+    : mode === 'race'
+      ? `${mapName} · VS ${aiCount} AI (${diffLabel})`
+      : `${mapName} · TIME ATTACK`;
   $('rankBadge')?.classList.toggle('hidden', mode !== 'race');
+  $('recHudBadge')?.classList.toggle('hidden', mode !== 'record_ai');
   audio.start();
+  audio.startBgm(false);
+  syncBgmUI();
   last = performance.now();
 }
 
@@ -666,7 +741,13 @@ function showResult() {
   $('newRecordBadge')?.classList.toggle('hidden', !isNewRecord);
   const avgLap = lapTimes.length ? elapsed / lapTimes.length : elapsed;
   let grade = score > 16000 || avgLap < 44 ? 'S' : score > 8500 || avgLap < 52 ? 'A' : score > 4000 ? 'B' : score > 1500 ? 'C' : 'D';
-  if (mode === 'race') {
+  if (mode === 'record_ai') {
+    grade = 'AI';
+    $('resultTitle').textContent = lastRecordedEntry ? '亲录王牌 AI 已就绪！' : '录制样本不足';
+    $('resultSub').textContent = lastRecordedEntry
+      ? `${getActiveMap().name} · ${getCarSpec(selectedCarId).name} · 圈速 ${fmtLapTime(lastRecordedEntry.lapTime)}（切至「人机对战」即可挑战它）`
+      : `${getActiveMap().name} · 请完整跑完 1 圈`;
+  } else if (mode === 'race') {
     grade = `${playerRank}`;
     $('resultTitle').textContent = playerRank === 1 ? '制霸冠军' : playerRank === 2 ? '紧咬亚军' : playerRank === 3 ? '站台季军' : '再来一局';
     $('resultSub').textContent = `${getActiveMap().name} · ${totalLaps} 圈 · ${getCarSpec(selectedCarId).name} · 完赛第 ${playerRank} / ${aiRacers.length + 1} 名`;
@@ -766,7 +847,25 @@ function handleLapCompletion(trackLen) {
   currentLapTrace = [];
   sectorMask = 0;
 
-  if (currentLap >= totalLaps) {
+  if (mode === 'record_ai') {
+    const spec = getCarSpec(selectedCarId);
+    const saved = saveRecordedAi({
+      mapId: selectedMapId,
+      carId: selectedCarId,
+      name: `亲录${spec.shortName}`,
+      lapTime: lapDur,
+      trackLength: trackLen,
+      rawFrames: aiRecFrames,
+    });
+    lastRecordedEntry = saved;
+    audio.playLapChime(true, true);
+    if (saved) notify(`AI RECORDED  //  已保存亲录王牌 (${fmtLapTime(lapDur)})`, true);
+    beginFinish();
+    return;
+  }
+
+  const targetLaps = mode === 'record_ai' ? 1 : totalLaps;
+  if (currentLap >= targetLaps) {
     audio.playLapChime(isNewBest, true);
     beginFinish();
     return;
@@ -785,95 +884,159 @@ function handleLapCompletion(trackLen) {
 function updateAiRacers(dt) {
   const trackLen = getTrackLength();
   const finishDist = trackLen * totalLaps;
-  const nearFinish = finishDist - totalS < 130;
   let aheadCount = 0;
   let slipstreamFound = false;
+
+  // 3 档难度真实实力配置（彻底告别太菜放水！）
+  const diffCfg = aiDifficulty === 'ace'
+    ? { baseSpd: 226, nitroBonus: 36, paceScale: 1.06, cornerHold: 10.5, rubberDown: 0.08, rubberUp: 0.28 }
+    : aiDifficulty === 'rookie'
+      ? { baseSpd: 174, nitroBonus: 24, paceScale: 0.90, cornerHold: 15.0, rubberDown: 0.20, rubberUp: 0.22 }
+      : { baseSpd: 204, nitroBonus: 32, paceScale: 1.00, cornerHold: 12.2, rubberDown: 0.12, rubberUp: 0.26 };
 
   for (let i = 0; i < aiRacers.length; i++) {
     const ai = aiRacers[i];
     ai.overtakeCooldown = Math.max(0, ai.overtakeCooldown - dt);
-    const gap = ai.totalS - totalS; // >0 AI 领先玩家
-
-    // 紧凑有存在感的追逐节奏：发车运镜期间与玩家平齐起步，行驶中保持在 12~34m 视野缠斗带
-    let rubber = 0;
-    if (gap < -22 && !nearFinish) {
-      // 落后过多时柔和追近到后视镜范围（10~22m），持续给玩家压力
-      rubber = THREE.MathUtils.clamp((-gap - 18) * 0.011, 0, 0.36);
-    } else if (gap > 22) {
-      // 领先过远时温和收油，把领跑车稳在视野 14~34m 随时可吸尾流发起进攻
-      rubber = -THREE.MathUtils.clamp((gap - 18) * 0.012, 0, 0.32);
-    } else {
-      rubber = THREE.MathUtils.clamp(-gap * 0.0025, -0.06, 0.08);
-    }
-
-    const road = roadAt(ai.s);
-    const aheadRoad = roadAt(ai.s + 42);
-    const rh = road.roadHalf;
-    const kMax = Math.max(Math.abs(road.curvature), Math.abs(aheadRoad.curvature));
-    const cornerPenalty = Math.min(0.32, kMax * 15.5);
-    const playerAnchor = Math.max(92, Math.min(206, speed * 1.02 + 8));
-    const baseCruise = elapsed < 1.25
-      ? Math.max(66, speed + 4)
-      : THREE.MathUtils.lerp(152, playerAnchor, 0.56) * ai.skill;
-    const targetSpd = baseCruise * (1 + rubber) * (1 - cornerPenalty);
-    ai.speed = THREE.MathUtils.damp(ai.speed, THREE.MathUtils.clamp(targetSpd, 64, 232), 3.2, dt);
-
-    // 理想走线切弯心 + 贴近玩家时主动错开让出攻防线
-    const ideal = idealLineOffsetAt(ai.s + 16, selectedMapId);
-    const laneBias = (ai.id % 2 === 0 ? 1 : -1) * 0.85;
-    const yieldDist = blindAttack ? 34 : 15;
-    if (Math.abs(gap) < yieldDist && (blindAttack ? gap > 0 : Math.abs(ai.offset - offset) < 2.5)) {
-      const evadeSide = offset >= 0 ? -1 : 1;
-      ai.targetOffset = evadeSide * Math.min(rh - 1.9, 3.6);
-    } else {
-      ai.targetOffset = THREE.MathUtils.clamp(ideal + laneBias * 0.45, -(rh - 1.9), rh - 1.9);
-    }
-    ai.offset = THREE.MathUtils.damp(ai.offset, ai.targetOffset, 2.8, dt);
-
     const prevAiS = ai.totalS;
-    ai.totalS += (ai.speed / 3.6) * dt;
-    ai.s = wrapS(ai.totalS, trackLen);
-    ai.lap = Math.min(totalLaps, Math.floor(ai.totalS / trackLen) + 1);
+    let aiDrifting = false;
+    let aiBraking = false;
+    let aiBoosting = false;
+    let driftVisual = 0;
 
-    // 检测尾流吸气（跟在 AI 后方 5~26m 且横向对齐）
-    if (gap > 5 && gap < 26 && Math.abs(offset - ai.offset) < 2.8 && speed > 75) {
+    if (ai.recorded) {
+      // ================================================================
+      // 玩家亲录王牌 AI：1:1 复刻你亲自跑出来的走线、漂移、刹车与开氮气时刻！
+      // ================================================================
+      const sample = sampleRecordedAi(ai.recorded, elapsed, trackLen, diffCfg.paceScale);
+      if (sample) {
+        ai.totalS = sample.totalS;
+        ai.s = sample.s;
+        ai.lap = Math.min(totalLaps, sample.lap);
+        ai.offset = sample.offset;
+        ai.yaw = sample.yaw;
+        ai.speed = sample.speed;
+        aiDrifting = sample.drift;
+        aiBoosting = sample.boost;
+        aiBraking = sample.brake;
+        const rp = roadAt(ai.s);
+        driftVisual = wrapAngle(ai.yaw - rp.heading);
+      }
+    } else {
+      // ================================================================
+      // 强力智能 AI：贴 Apex 切弯 + 真实漂移蓄能 + 直道/追击自动开氮气冲刺！
+      // ================================================================
+      const gap = ai.totalS - totalS; // >0 AI 领先
+      const road = roadAt(ai.s);
+      const aheadRoad = roadAt(ai.s + 46);
+      const farRoad = roadAt(ai.s + 92);
+      const rh = road.roadHalf;
+      const kMax = Math.max(Math.abs(road.curvature), Math.abs(aheadRoad.curvature));
+      const cornerPenalty = Math.min(0.26, kMax * diffCfg.cornerHold);
+
+      // 仅在极端拉开（>65m）时做轻微收拢，日常绝不主动放水让玩家轻松乱超！
+      let rubber = 0;
+      if (gap < -18 && finishDist - totalS > 110) {
+        rubber = THREE.MathUtils.clamp((-gap - 14) * 0.008, 0, diffCfg.rubberUp);
+      } else if (gap > 65) {
+        rubber = -THREE.MathUtils.clamp((gap - 60) * 0.004, 0, diffCfg.rubberDown);
+      }
+
+      // AI 氮气能量槽：入弯漂移蓄能 -> 直道或落于下风时果断点燃氮气！
+      ai.boostCooldown = Math.max(0, ai.boostCooldown - dt);
+      const inStraight = kMax < 0.0052 && Math.abs(farRoad.curvature) < 0.0065;
+      if (ai.boosting) {
+        ai.boostEnergy = Math.max(0, ai.boostEnergy - 0.23 * dt);
+        if (ai.boostEnergy <= 0.04 || kMax > 0.009) {
+          ai.boosting = false;
+          ai.boostCooldown = 2.6;
+        }
+      } else {
+        const aiCharge = kMax > 0.007 ? 0.22 : 0.065;
+        ai.boostEnergy = Math.min(1, ai.boostEnergy + aiCharge * dt);
+        const wantBoost = elapsed > 1.4 && ai.boostCooldown <= 0 && (
+          (inStraight && ai.boostEnergy >= 0.44) ||
+          (gap < -10 && kMax < 0.0075 && ai.boostEnergy >= 0.28)
+        );
+        if (wantBoost) ai.boosting = true;
+      }
+      aiBoosting = ai.boosting;
+
+      const nitroSpd = aiBoosting ? diffCfg.nitroBonus : 0;
+      const baseCruise = elapsed < 0.9
+        ? Math.max(76, speed + 10)
+        : diffCfg.baseSpd * ai.skill;
+      const targetSpd = baseCruise * (1 + rubber) * (1 - cornerPenalty) + nitroSpd;
+      ai.speed = THREE.MathUtils.damp(ai.speed, THREE.MathUtils.clamp(targetSpd, 86, 268), aiBoosting ? 4.4 : 3.4, dt);
+
+      const ideal = idealLineOffsetAt(ai.s + 18, selectedMapId);
+      const laneBias = (ai.id % 2 === 0 ? 1 : -1) * 0.65;
+      const yieldDist = blindAttack ? 34 : 13;
+      if (Math.abs(gap) < yieldDist && (blindAttack ? gap > 0 : Math.abs(ai.offset - offset) < 2.2)) {
+        const evadeSide = offset >= 0 ? -1 : 1;
+        ai.targetOffset = evadeSide * Math.min(rh - 1.7, 3.6);
+      } else {
+        ai.targetOffset = THREE.MathUtils.clamp(ideal + laneBias * 0.4, -(rh - 1.7), rh - 1.7);
+      }
+      ai.offset = THREE.MathUtils.damp(ai.offset, ai.targetOffset, 3.4, dt);
+
+      ai.totalS += (ai.speed / 3.6) * dt;
+      ai.s = wrapS(ai.totalS, trackLen);
+      ai.lap = Math.min(totalLaps, Math.floor(ai.totalS / trackLen) + 1);
+
+      const p = roadAt(ai.s);
+      driftVisual = THREE.MathUtils.clamp(-road.curvature * 14.5, -0.38, 0.38);
+      ai.yaw = lerpAngle(ai.yaw, p.heading + driftVisual, 1 - Math.exp(-6.2 * dt));
+      aiDrifting = Math.abs(driftVisual) > 0.12;
+      aiBraking = cornerPenalty > 0.18 && !aiBoosting;
+    }
+
+    ai.boosting = aiBoosting;
+    const gapNow = ai.totalS - totalS;
+
+    // 尾流吸气判定（跟在强力/亲录 AI 后方 5~26m）
+    if (gapNow > 5 && gapNow < 26 && Math.abs(offset - ai.offset) < 2.8 && speed > 75) {
       slipstreamFound = true;
     }
 
-    // 检测玩家干净超越 AI → 触发超车奖励与提示
+    // 超车判定
     if (ai.wasAhead && totalS > ai.totalS + 1.5 && ai.overtakeCooldown <= 0 && elapsed > 2.2) {
       ai.wasAhead = false;
       ai.overtakeCooldown = 4.5;
       overtakes += 1;
-      runCredits += 35;
-      combo += 500 * multiplier;
+      runCredits += 40;
+      combo += 550 * multiplier;
       multiplier = Math.min(6, multiplier + 0.4);
       comboHold = Math.max(comboHold, 2.5);
-      boostEnergy = Math.min(1, boostEnergy + 0.22);
+      boostEnergy = Math.min(1, boostEnergy + 0.24);
       audio.playRewardChime('overtake');
-      notify(`OVERTAKE  //  超越 ${ai.name} +500 / +35 CR`, true);
+      notify(`OVERTAKE  //  超越 ${ai.name} +550 / +40 CR`, true);
     } else if (!ai.wasAhead && ai.totalS > totalS + 4.0) {
       ai.wasAhead = true;
     }
 
     const p = roadAt(ai.s);
-    const driftBias = THREE.MathUtils.clamp(-road.curvature * 13.5, -0.34, 0.34);
-    ai.yaw = lerpAngle(ai.yaw, p.heading + driftBias, 1 - Math.exp(-5.4 * dt));
-
     ai.rig.root.position.set(p.x + p.rightX * ai.offset, p.y + 0.015, p.z + p.rightZ * ai.offset);
     ai.rig.root.rotation.y = ai.yaw;
-    ai.rig.shell.rotation.z = THREE.MathUtils.damp(ai.rig.shell.rotation.z, -driftBias * 0.14, 5, dt);
-    ai.rig.updateWheels(ai.speed, driftBias * 1.35, dt);
-    const aiDrifting = Math.abs(driftBias) > 0.12;
-    ai.rig.setLightState({ brake: cornerPenalty > 0.2, drift: aiDrifting, boost: rubber > 0.18 }, dt);
+    ai.rig.shell.rotation.z = THREE.MathUtils.damp(ai.rig.shell.rotation.z, -driftVisual * 0.16, 6, dt);
+    ai.rig.shell.rotation.x = THREE.MathUtils.damp(ai.rig.shell.rotation.x, aiBoosting ? 0.045 : aiBraking ? -0.04 : 0.01, 6, dt);
+    ai.rig.updateWheels(ai.speed, driftVisual * 1.35, dt);
+    ai.rig.setLightState({ brake: aiBraking, drift: aiDrifting, boost: aiBoosting }, dt);
+    // AI 开启氮气时真实喷射蓝白尾焰！
+    if (ai.rig.flame) {
+      ai.rig.flame.visible = aiBoosting && ai.speed > 55;
+      if (ai.rig.flame.visible) {
+        const fs = 1.05 + Math.random() * 0.65;
+        ai.rig.flame.scale.set(fs, fs, fs * 1.55);
+      }
+    }
 
     ai.trailClock += dt;
-    if (ai.trailClock > 0.035) {
+    if (ai.trailClock > 0.032) {
       ai.trailClock = 0;
       ai.history.unshift({ x: ai.rig.root.position.x, y: ai.rig.root.position.y + 0.72, z: ai.rig.root.position.z, heading: ai.yaw });
       if (ai.history.length > ai.rig.trailSegments + 1) ai.history.pop();
     }
-    ai.rig.updateTrails(ai.history, { visible: ai.speed > 55, drift: aiDrifting, boost: rubber > 0.18 });
+    ai.rig.updateTrails(ai.history, { visible: ai.speed > 55, drift: aiDrifting, boost: aiBoosting });
 
     if (ai.totalS > totalS) aheadCount++;
     if (prevAiS < finishDist && ai.totalS >= finishDist && !ai.finished) { ai.finished = true; ai.finishTime = elapsed; }
@@ -892,8 +1055,55 @@ function updatePhysics(dt, isSlowMo = false) {
   const handbrake = pressed('Space', 'brake');
   const gas = isSlowMo ? 0 : (pressed('KeyW', 'ArrowUp', 'gas') || (isTouch() && autoGas && !manualBrake) ? 1 : 0);
   const brake = isSlowMo ? 0 : manualBrake ? 1 : 0;
-  const boost = !isSlowMo && pressed('ShiftLeft', 'ShiftRight', 'boost') && boostEnergy > 0.03;
+
+  // =========================================================================
+  // 氮气手感与耗尽反馈（Ignition Kick + 空槽锁定 + 断气泄压 + 红闪防干按）
+  // =========================================================================
+  nitroLockoutTimer = Math.max(0, nitroLockoutTimer - dt);
+  nitroEmptyFlashTimer = Math.max(0, nitroEmptyFlashTimer - dt);
+  nitroKickTimer = Math.max(0, nitroKickTimer - dt);
+  nitroEmptyClickCooldown = Math.max(0, nitroEmptyClickCooldown - dt);
+
+  const wantBoostKey = !isSlowMo && pressed('ShiftLeft', 'ShiftRight', 'boost');
+  const canBoost = nitroLockoutTimer <= 0 && (wasBoostingPrev ? boostEnergy > 0.008 : boostEnergy >= 0.05);
+  const boost = wantBoostKey && canBoost;
   isBoosting = boost;
+
+  // 氮气点火瞬间：强烈推背冲击 + 悬架坐尾抬头 + 涡轮增压音效 + 卡拍判定！
+  if (boost && !wasBoostingPrev) {
+    nitroKickTimer = 0.28;
+    suspPitchVel += 0.92;
+    turboFovPunch = reduceMotion ? 0 : Math.max(turboFovPunch, 3.8);
+    addTrauma(0.18);
+    audio.playNitroIgnite();
+    if (rhythmMode && beatJudgeCooldown <= 0) {
+      const deltaMs = audio.getBeatDeltaMs();
+      if (deltaMs <= 145) {
+        beatJudgeCooldown = 0.36;
+        overdriveTimer = 1.35;
+        speed += 16;
+        combo += 480 * multiplier;
+        runCredits += 20;
+        audio.playBeatConfirm(true);
+        showBeatJudge('perfect');
+        notify('PERFECT BEAT NITRO  //  踩点喷射 +16', true);
+      } else if (deltaMs <= 235) {
+        beatJudgeCooldown = 0.36;
+        overdriveTimer = 0.72;
+        speed += 9;
+        combo += 220 * multiplier;
+        audio.playBeatConfirm(false);
+        showBeatJudge('good');
+      }
+    }
+  } else if (wantBoostKey && !canBoost && !wasBoostingPrev && nitroEmptyClickCooldown <= 0) {
+    // 氮气为空还强按：清晰红闪抖动 + 空槽短闷提示音
+    nitroEmptyFlashTimer = 0.75;
+    nitroEmptyClickCooldown = 0.75;
+    audio.playNitroEmpty(true);
+    notify('NITRO EMPTY  //  漂移或贴弯充能', true);
+  }
+  wasBoostingPrev = boost;
   const rawInput = isSlowMo ? 0 : (pressed('KeyD', 'ArrowRight', 'right') ? 1 : 0) - (pressed('KeyA', 'ArrowLeft', 'left') ? 1 : 0);
 
   // 移动端短按柔化曲线（0~130ms 柔和起舵方便微调车道，按住即刻满舵；PC 端直接干脆满响应）
@@ -960,11 +1170,13 @@ function updatePhysics(dt, isSlowMo = false) {
   turboBurstTimer = Math.max(0, turboBurstTimer - dt);
   const inTurboBurst = turboBurstTimer > 0 && !isSlowMo;
   const slipstreamBonus = isSlipstream && !isSlowMo ? 15 : 0;
-  const boostCeilingBonus = (boost ? 28 : inTurboBurst ? 21 * turboBurstPower : 0) + slipstreamBonus;
+  const kickBonus = nitroKickTimer > 0 ? 18 : 0;
+  const boostCeilingBonus = (boost ? 34 : inTurboBurst ? 22 * turboBurstPower : 0) + slipstreamBonus;
   const maxSpdEff = ph.maxSpeed * (blindAttack ? 1.1 : 1.0) * gimmickSpdMul * shockMul + boostCeilingBonus;
   const accel = (gas ? ph.accel : 1.8) + (isSlipstream && gas ? 12 : 0);
-  const boostAccel = (boost ? ph.boostAccel : 0) + (inTurboBurst ? ph.boostAccel * 0.8 * turboBurstPower : 0);
+  const boostAccel = (boost ? ph.boostAccel * 1.18 + kickBonus : 0) + (inTurboBurst ? ph.boostAccel * 0.82 * turboBurstPower : 0);
   const driftDrag = isDrifting && gas ? 3.2 : 0;
+  prevSpeed = speed;
   speed += (accel + boostAccel - (speed * 0.078 + speed * speed * 0.00028) - (brake ? 58 : 0) - (handbrake ? 7.5 : 0) - driftDrag) * dt;
   speed = THREE.MathUtils.clamp(speed, 0, maxSpdEff);
 
@@ -989,18 +1201,19 @@ function updatePhysics(dt, isSlowMo = false) {
   yaw = wrapAngle(yaw + yawRate * dt);
   slip = wrapAngle(yaw - velHeading);
 
-  // 后轮抓地收敛速率：平时指哪走哪极其轻快，手刹/大舵拉出可控漂移角，松手秒稳
-  const gripBase = (isArcade ? 12.2 : 9.8) + (ph.gripMul - 1.0) * 3.4;
-  const highSpeedSlide = !handbrake && speed > 118 && Math.abs(steering) > 0.78;
+  // 后轮咬地抓地力：日常大幅增强咬地阻尼告别“滑滑的冰面感”，主动手刹/极端大舵再干脆吃胎起漂
+  const gripBase = (isArcade ? 15.8 : 11.8) + (ph.gripMul - 1.0) * 3.8;
+  const highSpeedSlide = !handbrake && speed > 134 && Math.abs(steering) > 0.86;
   let gripRate = gripBase;
   if (handbrake && speed > 34) {
-    gripRate = Math.max(2.15, (isArcade ? 2.85 : 2.25) + (ph.gripMul - 1.0) * 1.1 - (ph.driftGain - 1.1) * 0.6);
+    gripRate = Math.max(2.35, (isArcade ? 3.05 : 2.35) + (ph.gripMul - 1.0) * 1.1 - (ph.driftGain - 1.1) * 0.55);
   } else if (isCounterSteer) {
-    gripRate = isArcade ? 4.4 : 3.4;
+    gripRate = isArcade ? 5.2 : 3.8;
   } else if (highSpeedSlide) {
-    gripRate = Math.max(4.0, (isArcade ? 5.6 : 4.6) - (ph.driftGain - 1.05) * 1.8);
+    gripRate = Math.max(4.6, (isArcade ? 6.4 : 5.0) - (ph.driftGain - 1.05) * 1.5);
   } else if (Math.abs(steering) < 0.08 && !handbrake) {
-    gripRate = isArcade ? 13.8 : 11.2;
+    // 收漂瞬间干脆咬住地面，配合悬架弹簧微微回弹！
+    gripRate = isArcade ? 16.8 : 12.8;
   }
 
   if (speed < 10) {
@@ -1231,8 +1444,34 @@ function updatePhysics(dt, isSlowMo = false) {
   isDrifting = drifting;
 
   const recharge = ((drifting ? (isGutter ? 0.26 : 0.18) : 0.038) + (isSlipstream ? 0.12 : 0)) * ph.nitroRechargeMul;
-  const nitroDrain = 0.22 * ph.nitroDrainMul;
-  if (!isSlowMo) boostEnergy = THREE.MathUtils.clamp(boostEnergy + (boost ? -nitroDrain : recharge) * dt, 0, 1);
+  const nitroDrain = 0.24 * ph.nitroDrainMul;
+  if (!isSlowMo) {
+    const prevEnergy = boostEnergy;
+    boostEnergy = THREE.MathUtils.clamp(boostEnergy + (boost ? -nitroDrain : recharge) * dt, 0, 1);
+    // 氮气烧干耗尽瞬间：泄压断火 + 车头微前倾回落 + 吐烟 + 红闪空槽提示！
+    if (boost && prevEnergy > 0.008 && boostEnergy <= 0.008) {
+      boostEnergy = 0;
+      isBoosting = false;
+      wasBoostingPrev = false;
+      nitroLockoutTimer = 0.72;
+      nitroEmptyFlashTimer = 1.65;
+      nitroEmptyCount += 1;
+      suspPitchVel -= 0.78;
+      addTrauma(0.16);
+      audio.playNitroEmpty(false);
+      // 车尾排气管吐出两团耗尽废气烟
+      for (const side of [-0.45, 0.45]) {
+        wheelPos.set(
+          playerCar.root.position.x + Math.cos(yaw) * side + Math.sin(yaw) * 2.1,
+          playerCar.root.position.y + 0.32,
+          playerCar.root.position.z - Math.sin(yaw) * side + Math.cos(yaw) * 2.1
+        );
+        wheelVel.set(-tangentDir.x * 2.2, 1.3, -tangentDir.z * 2.2);
+        effects.smoke(wheelPos, false, wheelVel);
+      }
+      notify('NITRO EMPTY  //  氮气耗尽 · 漂移/贴弯充能', true);
+    }
+  }
 
   if (drifting) {
     const bonusMul = (isGutter ? 2.15 : isScraping ? 1.25 : 1.0) * (blindAttack ? 1.4 : 1.0) * gimmickDriftMul;
@@ -1276,10 +1515,41 @@ function updatePhysics(dt, isSlowMo = false) {
   flameTime = Math.max(0, flameTime - dt);
 
   const p = roadAt(s);
+
+  // =========================================================================
+  // 二阶弹簧-阻尼悬架物理模拟（Roll 侧倾 / Pitch 俯仰 / Heave 路面颠簸）
+  // 还原实体底盘重量感与减震回弹，彻底消除“飘在冰面上”的塑料感！
+  // =========================================================================
+  const longG = THREE.MathUtils.clamp((speed - prevSpeed) / Math.max(0.002, dt) / 26, -2.4, 2.4);
+  const latG = THREE.MathUtils.clamp(-yawRate * (speed / 3.6) * 0.075 - slip * 1.55, -2.4, 2.4);
+
+  // 横向侧倾弹簧（入弯外侧压沉 + 出弯回正带避震弹簧微回弹）
+  const targetRoll = -latG * (ph.rollFactor * 1.55);
+  const rollAcc = (targetRoll - suspRoll) * 74 - suspRollVel * 9.0;
+  suspRollVel += rollAcc * dt;
+  suspRoll = THREE.MathUtils.clamp(suspRoll + suspRollVel * dt, -0.17, 0.17);
+
+  // 纵向俯仰弹簧（重刹点头 + 全油/氮气点火明显车尾坐沉抬头）
+  const targetPitch = (longG * 0.85 + (boost ? 0.65 : inTurboBurst ? 0.45 : brake ? -0.9 : 0)) * (ph.pitchFactor * 1.75);
+  const pitchAcc = (targetPitch - suspPitch) * 66 - suspPitchVel * 8.6;
+  suspPitchVel += pitchAcc * dt;
+  suspPitch = THREE.MathUtils.clamp(suspPitch + suspPitchVel * dt, -0.11, 0.11);
+
+  // 垂向路面颗粒/桥缝/排水渠高频微颠簸
+  roadBumpPhase += fwdMs * dt;
+  const roadNoise =
+    (Math.sin(roadBumpPhase * 1.15) * 0.45 + Math.sin(roadBumpPhase * 2.75) * 0.35 + Math.cos(roadBumpPhase * 4.3) * 0.2) *
+    Math.min(1, speed / 90) *
+    (isGutter ? 0.055 : p.zoneId === 'bridge' || p.zoneId === 'elevated' ? 0.028 : 0.016);
+  const heaveAcc = (roadNoise - suspHeave) * 115 - suspHeaveVel * 13.5;
+  suspHeaveVel += heaveAcc * dt;
+  suspHeave = THREE.MathUtils.clamp(suspHeave + suspHeaveVel * dt, -0.07, 0.07);
+
   playerCar.root.position.set(p.x + p.rightX * offset, p.y + 0.015, p.z + p.rightZ * offset);
   playerCar.root.rotation.y = yaw;
-  playerCar.shell.rotation.z = THREE.MathUtils.damp(playerCar.shell.rotation.z, -steering * ph.rollFactor - slip * 0.085, 6.0, dt);
-  playerCar.shell.rotation.x = THREE.MathUtils.damp(playerCar.shell.rotation.x, brake ? -ph.pitchFactor : energizedBoost ? ph.pitchFactor * 0.95 : gas ? ph.pitchFactor * 0.45 : 0, 4.5, dt);
+  playerCar.shell.rotation.z = suspRoll;
+  playerCar.shell.rotation.x = suspPitch;
+  playerCar.shell.position.y = suspHeave;
   playerCar.setLightState({ brake: brake > 0 || handbrake, drift: drifting, boost, turboBurst: inTurboBurst }, dt);
   playerCar.updateWheels(speed, steering, dt);
 
@@ -1369,6 +1639,24 @@ function updatePhysics(dt, isSlowMo = false) {
   }
   playerCar.updateTrails(tailHistory, { visible: speed > 40, boost, brake: brake > 0 || handbrake, drift: drifting, overdrive: overdriveTimer > 0, turboBurst: inTurboBurst });
 
+  // 录制 AI 模式：以 20Hz 高精度记录玩家跑完一圈的走线、速度和氮气/漂移/刹车操作
+  if (mode === 'record_ai' && !isSlowMo) {
+    aiRecTimer += dt;
+    if (aiRecTimer >= 0.05 || aiRecFrames.length === 0) {
+      aiRecTimer = 0;
+      aiRecFrames.push({
+        t: elapsed - lapStartTime,
+        s,
+        off: offset,
+        yaw,
+        spd: speed,
+        drift: drifting,
+        boost: energizedBoost,
+        brake: brake > 0 || handbrake,
+      });
+    }
+  }
+
   // 记录单圈最优轨迹与 Ghost 关键帧
   if (mode === 'timeattack' && !isSlowMo) {
     traceTimer += dt;
@@ -1443,9 +1731,22 @@ function updateHUD(angle = 0, gear = 1, drifting = false) {
     boostEl.classList.toggle('active', isBoosting || turboBurstTimer > 0);
   }
   const boostRow = boostEl?.closest('.boost-row');
-  if (boostRow) boostRow.classList.toggle('ready', boostEnergy >= 0.35 && !isBoosting);
+  const isNitroEmpty = boostEnergy <= 0.05 || nitroLockoutTimer > 0 || nitroEmptyFlashTimer > 0;
+  if (boostRow) {
+    boostRow.classList.toggle('ready', boostEnergy >= 0.35 && !isBoosting && !isNitroEmpty);
+    boostRow.classList.toggle('empty', isNitroEmpty);
+    boostRow.classList.toggle('shake', nitroEmptyFlashTimer > 0.35);
+  }
   if ($('nitroLabel')) {
-    $('nitroLabel').textContent = turboBurstTimer > 0 ? 'TURBO' : isBoosting ? 'BOOST!' : boostEnergy >= 0.35 ? 'NITRO READY' : 'NITRO';
+    $('nitroLabel').textContent = turboBurstTimer > 0
+      ? 'TURBO!'
+      : isBoosting
+        ? 'NITRO ON!'
+        : isNitroEmpty
+          ? 'EMPTY · DRIFT!'
+          : boostEnergy >= 0.35
+            ? 'NITRO READY'
+            : 'CHARGING';
   }
 
   // 速度线反馈（氮气 / 出弯涡轮爆发 / 高速冲刺）
@@ -1758,16 +2059,19 @@ function updateCamera(dt, t, renderS, renderOffset, renderYaw) {
     camera.position.y += dy;
     trauma = Math.max(0, trauma - dt * 2.2);
   }
+  // 将温和的悬架垂直起伏与加速坐尾反馈给追尾镜头，强化实体车重感而不晃晕
+  const suspCamScale = reduceMotion ? 0.25 : 0.85;
+  camera.position.y += (suspHeave * 1.45 - suspPitch * 0.55) * suspCamScale;
   camera.lookAt(lookTarget);
 
-  const maxRoll = reduceMotion ? 0 : 0.022;
-  const targetRoll = THREE.MathUtils.clamp(-steering * 0.018, -maxRoll, maxRoll);
-  camRoll = THREE.MathUtils.lerp(camRoll, targetRoll, expAlpha(5.2, dt));
+  const maxRoll = reduceMotion ? 0.008 : 0.034;
+  const targetRoll = THREE.MathUtils.clamp(-steering * 0.014 + suspRoll * 0.26, -maxRoll, maxRoll);
+  camRoll = THREE.MathUtils.lerp(camRoll, targetRoll, expAlpha(6.5, dt));
   if (Math.abs(camRoll) > 0.0002) camera.rotateZ(camRoll);
 
   const baseFov = (mobile ? (isNear ? 76 : 79) : (isNear ? 65 : 69)) + beatFovPunch + turboFovPunch;
-  const boostFov = isBoosting ? 5.6 : turboBurstTimer > 0 ? 4.2 : 0;
-  camera.fov = THREE.MathUtils.lerp(camera.fov, Math.min(92, baseFov + Math.max(0, speed - 78) * 0.078 + boostFov), expAlpha(3.6, dt));
+  const boostFov = isBoosting ? 7.2 : turboBurstTimer > 0 ? 4.8 : 0;
+  camera.fov = THREE.MathUtils.lerp(camera.fov, Math.min(95, baseFov + Math.max(0, speed - 78) * 0.08 + boostFov), expAlpha(4.2, dt));
   camera.updateProjectionMatrix();
 }
 
@@ -1867,8 +2171,9 @@ function frame(now) {
 
   if (rhythmMode) {
     const phase = audio.getBeatPhase();
+    const bass = audio.getBassEnergy();
     beatGates.pulse(phase);
-    const hit = Math.pow(Math.max(0, 1 - Math.min(phase, 1 - phase) * 4.6), 2);
+    const hit = Math.max(bass * 0.85, Math.pow(Math.max(0, 1 - Math.min(phase, 1 - phase) * 4.6), 2));
     const strip = $('beatStrip');
     if (strip) strip.classList.toggle('hit', hit > 0.35);
     const p1 = phase * 50;
@@ -1969,6 +2274,9 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyG') { toggleRacingLine(); return; }
   if (e.code === 'KeyL' && state === 'playing') { toggleHeadlights(); return; }
   if (e.code === 'KeyR' && (state === 'playing' || state === 'paused' || state === 'result')) { start(); return; }
+  if (state === 'playing' && audio.bgmEnabled && !audio.muted && audio.bgmEl?.paused) {
+    audio.startBgm(false);
+  }
   keys.add(e.code);
   if (e.code === 'Escape' || e.code === 'KeyP') pause();
   if (e.code === 'Enter' && (state === 'menu' || state === 'result')) start();
@@ -2039,11 +2347,18 @@ for (const btn of document.querySelectorAll('[data-map]')) {
     rebuildWorld();
   });
 }
+function syncModeRows() {
+  $('aiCountRow')?.classList.toggle('hidden', mode !== 'race');
+  $('recordedAiRow')?.classList.toggle('hidden', mode !== 'race' && mode !== 'record_ai');
+  $('lapsRow')?.classList.toggle('hidden', mode === 'record_ai');
+  syncRecordedAiUI();
+}
+
 for (const btn of document.querySelectorAll('[data-mode]')) {
   btn.addEventListener('click', () => {
     mode = btn.dataset.mode;
     document.querySelectorAll('[data-mode]').forEach((b) => b.classList.toggle('selected', b === btn));
-    $('aiCountRow')?.classList.toggle('hidden', mode !== 'race');
+    syncModeRows();
   });
 }
 for (const btn of document.querySelectorAll('[data-laps]')) {
@@ -2058,6 +2373,54 @@ for (const btn of document.querySelectorAll('[data-ai]')) {
     document.querySelectorAll('[data-ai]').forEach((b) => b.classList.toggle('selected', b === btn));
   });
 }
+for (const btn of document.querySelectorAll('[data-aidiff]')) {
+  btn.addEventListener('click', () => {
+    aiDifficulty = btn.dataset.aidiff || 'pro';
+    document.querySelectorAll('[data-aidiff]').forEach((b) => b.classList.toggle('selected', b === btn));
+  });
+}
+$('useRecordedAiToggle')?.addEventListener('click', () => {
+  useRecordedAi = !useRecordedAi;
+  syncRecordedAiUI();
+});
+$('exportAiBtn')?.addEventListener('click', () => {
+  const json = exportRecordedAiJson(selectedMapId);
+  if (!getRecordedAiList(selectedMapId).length) {
+    notify('当前地图尚无亲录 AI 数据，请先选「录制 AI」跑 1 圈', true);
+    return;
+  }
+  openCopyFallbackModal(json, '复制当前地图亲录 AI 数据（JSON，可发给朋友导入）：');
+});
+$('importAiBtn')?.addEventListener('click', () => {
+  const raw = window.prompt('粘贴亲录 AI 数据 JSON：', '');
+  if (!raw) return;
+  const n = importRecordedAiJson(selectedMapId, raw);
+  syncRecordedAiUI();
+  notify(n > 0 ? `已导入 ${n} 条亲录 AI 对手数据` : '导入失败：JSON 格式无效', true);
+});
+$('clearAiBtn')?.addEventListener('click', () => {
+  clearRecordedAi(selectedMapId);
+  syncRecordedAiUI();
+  notify('已清空当前地图的亲录 AI 数据', true);
+});
+
+function syncBgmUI() {
+  const on = audio.bgmEnabled;
+  if ($('bgmBtn')) $('bgmBtn').textContent = on ? 'BGM ON' : 'BGM OFF';
+  const mb = $('bgmMenuToggle');
+  if (mb) {
+    mb.textContent = on ? 'BGM: 开' : 'BGM: 关';
+    mb.classList.toggle('selected', on);
+  }
+}
+function toggleBgm() {
+  audio.start();
+  audio.setBgmEnabled(!audio.bgmEnabled);
+  syncBgmUI();
+  notify(audio.bgmEnabled ? 'BGM ON  //  Tokyo Drift (127 BPM)' : 'BGM OFF  //  纯引擎与雨声', true);
+}
+$('bgmBtn')?.addEventListener('click', (e) => { e.preventDefault(); toggleBgm(); });
+$('bgmMenuToggle')?.addEventListener('click', toggleBgm);
 for (const btn of document.querySelectorAll('[data-quality]')) {
   btn.addEventListener('click', () => setQuality(btn.dataset.quality));
 }
@@ -2246,12 +2609,28 @@ window.__AKINA__ = {
       racingLineOn,
       steerMode,
       shockTimer,
+      aiDifficulty,
+      useRecordedAi,
+      recordedAiCount: getRecordedAiList(selectedMapId).length,
+      aiRecFrameCount: aiRecFrames.length,
+      suspension: {
+        roll: +suspRoll.toFixed(4),
+        pitch: +suspPitch.toFixed(4),
+        heave: +suspHeave.toFixed(4),
+      },
+      nitroState: {
+        energy: +boostEnergy.toFixed(3),
+        boosting: isBoosting,
+        lockout: +nitroLockoutTimer.toFixed(2),
+        emptyFlash: +nitroEmptyFlashTimer.toFixed(2),
+        emptyCount: nitroEmptyCount,
+      },
       credits: getCredits(),
       runCredits,
       upgrades: getUpgradeSnapshot(selectedCarId),
       events: eventManager.getStats(),
       audioDiag: audio.getDiagnostics(),
-      aiSummary: aiRacers.map((a) => ({ id: a.id, name: a.name, s: Math.round(a.s), totalS: Math.round(a.totalS), gap: Math.round(a.totalS - totalS), speed: Math.round(a.speed), offset: Number(a.offset.toFixed(2)) })),
+      aiSummary: aiRacers.map((a) => ({ id: a.id, name: a.name, recorded: !!a.recorded, boosting: !!a.boosting, boostEnergy: +(a.boostEnergy || 0).toFixed(2), s: Math.round(a.s), totalS: Math.round(a.totalS), gap: Math.round(a.totalS - totalS), speed: Math.round(a.speed), offset: Number(a.offset.toFixed(2)) })),
       fps,
       dpr: currentDpr,
       drawCalls: renderer.info.render.calls,
@@ -2299,6 +2678,13 @@ window.__AKINA__ = {
       trackLen: getTrackLength(),
       crosswalks: world.getCrosswalks ? world.getCrosswalks() : [],
     });
+  },
+  completeRecordLapNow() {
+    if (mode !== 'record_ai' || state !== 'playing') return null;
+    sectorMask = 7;
+    totalS = getTrackLength() + 1;
+    handleLapCompletion(getTrackLength());
+    return lastRecordedEntry;
   },
   // 供自动化自检与实机定位截图使用
   setInput(code, down) {

@@ -16,7 +16,8 @@
 | **第 3 阶段** | `c135b32` | 新增 `src/textures.js` 贴图与冷峻雨夜环境反射工厂；彻底重做赛博涩谷为高对比度雨夜东京街景（切砖人行道、1F 便利店/拉面/橱窗/贩卖机、3 档高低错落塔楼、8 款立体竖排霓虹灯箱、十字路口悬臂红绿灯/菱形标线/高架导视牌、湿路碎波纹倒影、远景天际线）；全面润色秋名山（波纹护栏、加密反光柱、成组 `>>>` 弯道箭头、泄水孔挡土墙、深林与连绵起伏远山山脊、暖橙钠灯倒影）；全量 Instancing 合批压低 DrawCalls |
 | **第 4 阶段** | `c20f440` | 生产构建（`vite preview`）桌面端 1280×720 与移动端 390×844 全量走查；真实按键一米不跳跑通整圈 1615m 闭环赛并验证结算/Ghost 复制弹窗/一键重开；修复移动端合成指针事件下 `setPointerCapture` 边界异常至 100% 零报错；沉淀全套改后对比图与交付文档 |
 | **第 5 阶段（第二轮定向升级）** | `f120d20` | 彻底重写纯玩家主控双航向物理（消除一切自动拐弯与乒乓反弹）；重做全 6 车柔和低通音效（重点救回 Tesla Model 3）；升级双地图高低起伏、平滑可变路宽与多元主题地标分段；拧紧单圈玩法闭环（最佳走线引导、Apex 贴弯奖励、Boost Pads 加速带、紧咬 vs AI + 尾流/超车正反馈） |
-| **第 6 阶段（第三轮体验与趣味升级）** | *(本提交)* | 重构轻盈跟手操控（转向角速度提轻至 2.1+ rad/s、新增「轻盈街机 / 硬核手动」模式）；全面重做手机端大尺寸键位与单拇指滑动转向；新增车库金币与 6 车 4 维改装升级系统（持久化 `localStorage`）；新增跑图突发事件（秋名山暴雨落雷劈中/避雷 + 赛博涩谷 4 处斑马线灭霸/凑企鹅 3D 模型过马路） |
+| **第 6 阶段（第三轮体验与趣味升级）** | `e87c6de` | 重构轻盈跟手操控（转向角速度提轻至 2.1+ rad/s、新增「轻盈街机 / 硬核手动」模式）；全面重做手机端大尺寸键位与单拇指滑动转向；新增车库金币与 6 车 4 维改装升级系统（持久化 `localStorage`）；新增跑图突发事件（秋名山暴雨落雷劈中/避雷 + 赛博涩谷 4 处斑马线灭霸/凑企鹅 3D 模型过马路） |
+| **第 7 阶段（第四轮物理晃动、真实 BGM 节拍与亲录强力 AI）** | *(本提交)* | 引入二阶弹簧阻尼悬架物理晃动（Roll/Pitch/Heave + 路面微振）并增强轮胎咬地感；将用户上传的《Tokyo Drift》MP3（`127.0 BPM`, `offset 0.1323s`）接入为游戏 BGM 及卡拍漂移真实节拍时钟；升级氮气点火推背冲击与耗尽空槽完整声画反馈；拉强 3 档默认 AI（自带真实漂移蓄能与直道氮气火焰）并新增 `src/aiRecorder.js` 支持玩家亲自跑图录制 AI 对手数据在人机对战 1:1 回放 |
 
 ---
 
@@ -187,3 +188,36 @@ npm run preview
 | 赛博涩谷 · 凑企鹅摇摆横穿青山大道斑马线 | `docs/screenshots/round3/shibuya_crosswalk_penguin.png` |
 | 移动端 390×844 车库改装竖屏排版 | `docs/screenshots/round3/mobile_menu_upgrades.png` |
 | 移动端 390×844 单拇指滑动大键位与零遮挡预警 | `docs/screenshots/round3/mobile_play_controls.png` |
+
+---
+
+## 八、第四轮升级实测记录（悬架物理晃动 / 《Tokyo Drift》BGM 节拍 / 氮气反馈 / 强力与亲录 AI）
+
+在 `vite build` + `vite preview` 生产环境完成全项实机硬测与截图肉眼核验：
+
+### 1. 二阶弹簧悬架晃动模拟 + 轮胎咬地重量感（`src/main.js`）
+- 日常抓地阻尼提至 `15.8`（收漂 `16.8`），消除浮滑冰面感；引入 120Hz 二阶弹簧-阻尼悬架（`suspRoll / suspPitch / suspHeave`）驱动车身侧倾、重刹点头、氮气坐尾抬头与路面颗粒/排水渠/桥缝微颠簸，并将适度重量惯性柔和传递给追尾镜头。
+- **实测硬数据（已实测通过）**：直道零自转 `straightDeltaYaw = 0`、重刹点头 `brakePitch = -0.11`、急弯侧倾 `turnRoll = -0.17`、氮气点火抬头 `nitroPitch = +0.11`、路面悬架微振生效。
+
+### 2. 氮气手感升级与耗尽后完整反馈（`src/main.js` / `src/audio.js` / `src/style.css`）
+- **点火冲击**：按下氮气瞬间触发 `0.28s` 推背脉冲（`+34 km/h` 极速上限、`suspPitchVel` 抬头、FOV 拉远、`playNitroIgnite()` 增压吸气声；开启卡拍漂移时踩点点火同步触发 `PERFECT BEAT` 弹射）。
+- **耗尽反馈**：烧干瞬间进入 `0.72s` 空槽防抽搐锁定，触发车头轻回落卸力、排气管吐出废气烟雾、`playNitroEmpty()` 断气泄压 + 双短低音提示，HUD 氮气条切入红闪抖动 `EMPTY · DRIFT!`；空槽时强按氮气键触发短提示音与红闪提醒。
+- **实测结果（已实测通过）**：`boostingActive = true` → 烧干触发 `emptyTriggered = true`、`emptyCount = 1`、`hasEmptyClass = true`、`label = "EMPTY · DRIFT!"`。
+
+### 3. 《Tokyo Drift》真实 BGM + `127 BPM` 卡拍漂移同步（`src/audio.js` + `public/audio/bgm-tokyo-drift.mp3`）
+- 收入用户提供的 MP3（时长 `4:15`，经频谱起音分析实测精准 **`127.0 BPM`**，首拍相位 `0.1323s`），通过 `MediaElementAudioSourceNode + AnalyserNode` 实时驱动低频重鼓点脉冲，支持车库与 HUD 顶栏 `BGM ON/OFF` 独立切换。
+- **实测结果（已实测通过）**：`bgmReadyState = 4 (HAVE_ENOUGH_DATA)`、`bpm = 127`、`beatOffset = 0.1323`、节拍条显示 `127 BPM · TOKYO DRIFT` 且实测踩点触发 `PERFECT BEAT // 卡拍弹射 +20`。
+
+### 4. 强力 3 档默认 AI（真实开氮气）+ 玩家亲自录制 AI 数据（`src/aiRecorder.js` / `src/main.js`）
+- **强力默认 AI**：新增 **新秀 / 老手 / 车神** 3 档难度；AI 内置氮气能量槽，弯道漂移蓄能 → 直道/追击果断点燃氮气喷射蓝白尾焰；实测车神档 AI 真实触发 `boosting = true` 并飙至 **`262 km/h`**。
+- **玩家亲录 AI 闭环**：菜单模式选择 **「录制 AI」** 跑完 1 圈，系统以 `20Hz` 记录完整轨迹、漂移、刹车与氮气操作并持久化保存（支持按图存 3 条、导出/导入 JSON、一键清空）；切回 **「人机对战」** 勾选「亲录AI: 开」即以玩家亲录数据 1:1 复刻同款车型、走线与氮气火焰同台竞技。
+- **实测结果（已实测通过）**：录制保存 `55` 帧（`savedHasBoostFrames = true`）→ 切回人机对战后场上出现 **`★亲录AE86`**（`recorded = true`）并真实复现 `recAiBoostReplayed = true`；全程 **`0 console error / 0 uncaught`**。
+
+| 第四轮验收项目 | 实机截图 |
+| :--- | :--- |
+| `127 BPM · TOKYO DRIFT` 节拍条与 `BGM ON` | `docs/screenshots/round4/rhythm_127bpm_bgm.png` |
+| 氮气点火推背 + `PERFECT BEAT` 卡拍弹射 | `docs/screenshots/round4/nitro_active.png` |
+| 氮气烧干耗尽 `EMPTY · DRIFT!` 红闪反馈 | `docs/screenshots/round4/nitro_empty_feedback.png` |
+| 录制 AI 模式 HUD（`● REC AI` + 氮气录制中） | `docs/screenshots/round4/ai_recording_hud.png` |
+| 车库 3 档 AI 难度 / 亲录 AI 管理 / BGM 开关 | `docs/screenshots/round4/menu_ai_controls.png` |
+| 人机对战亲录王牌 AI 上场同台飙车 | `docs/screenshots/round4/ai_recorded_vs_race.png` |

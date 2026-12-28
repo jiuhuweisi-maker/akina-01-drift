@@ -127,7 +127,15 @@ export class AudioEngine {
     this.pulsePhase = 0;
     this.rhythmMode = false;
     this.lastBeatIndex = -1;
-    this.beatPeriod = 60 / 128;
+    this.bpm = 127.0;
+    this.beatPeriod = 60 / this.bpm;
+    this.beatOffset = 0.1323; // 实测《Tokyo Drift》精确首拍相位
+    this.bgmEnabled = true;
+    this.bgmEl = null;
+    this.bgmSource = null;
+    this.bgmGain = null;
+    this.bgmAnalyser = null;
+    this.bgmFreqData = null;
     this.lastTargets = {};
   }
 
@@ -138,6 +146,12 @@ export class AudioEngine {
       maxHz: this.profile.maxHz,
       maxCutoffHz: this.profile.cutoffBase + this.profile.cutoffSpan,
       masterLpfHz: 3200,
+      bpm: this.bpm,
+      beatOffset: this.beatOffset,
+      bgmEnabled: this.bgmEnabled,
+      bgmPlaying: !!(this.bgmEl && !this.bgmEl.paused),
+      bgmTime: this.bgmEl ? Number(this.bgmEl.currentTime.toFixed(2)) : 0,
+      bgmReadyState: this.bgmEl ? this.bgmEl.readyState : 0,
       lastTargets: { ...this.lastTargets },
     };
   }
@@ -146,9 +160,53 @@ export class AudioEngine {
     this.rhythmMode = !!enabled;
   }
 
+  setBgmEnabled(enabled) {
+    this.bgmEnabled = !!enabled;
+    if (this.bgmGain && this.ctx) {
+      const target = this.muted || !this.bgmEnabled ? 0 : 0.44;
+      this.bgmGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.08);
+    }
+    if (this.bgmEl) {
+      if (!this.bgmEnabled) this.bgmEl.pause();
+      else if (this.ctx && this.ctx.state === 'running') this.bgmEl.play().catch(() => {});
+    }
+  }
+
+  startBgm(restart = false) {
+    if (!this.bgmEl) return;
+    if (restart) {
+      try { this.bgmEl.currentTime = 0; } catch {}
+    }
+    if (this.bgmEnabled && !this.muted) {
+      this.bgmEl.play().catch(() => {});
+    }
+  }
+
+  pauseBgm() {
+    if (this.bgmEl && !this.bgmEl.paused) {
+      this.bgmEl.pause();
+    }
+  }
+
+  /** 精准 127 BPM 节拍相位：优先锁死在正在播放的《Tokyo Drift》BGM 真实时间轴上 */
   getBeatPhase() {
-    const t = this.ctx ? this.ctx.currentTime : performance.now() / 1000;
-    return (t / this.beatPeriod) % 1;
+    let t;
+    if (this.bgmEl && !this.bgmEl.paused && this.bgmEl.currentTime > 0) {
+      t = this.bgmEl.currentTime - this.beatOffset;
+    } else {
+      t = this.ctx ? this.ctx.currentTime : performance.now() / 1000;
+    }
+    const raw = (t / this.beatPeriod) % 1;
+    return raw < 0 ? raw + 1 : raw;
+  }
+
+  /** 从 BGM AnalyserNode 读取实时重鼓点低频能量 [0..1] */
+  getBassEnergy() {
+    if (!this.bgmAnalyser || !this.bgmFreqData || !this.bgmEl || this.bgmEl.paused) return 0;
+    this.bgmAnalyser.getByteFrequencyData(this.bgmFreqData);
+    let sum = 0;
+    for (let i = 1; i <= 6; i++) sum += this.bgmFreqData[i];
+    return Math.min(1, sum / (6 * 210));
   }
 
   getBeatDeltaMs() {
@@ -403,6 +461,24 @@ export class AudioEngine {
     this.pulseOsc.start();
 
     noiseSrc.start();
+
+    // 10. 真实《Tokyo Drift》MP3 BGM 播放器 + 低频重鼓点实时分析器
+    try {
+      const bgm = new Audio('/audio/bgm-tokyo-drift.mp3');
+      bgm.loop = true;
+      bgm.preload = 'auto';
+      bgm.crossOrigin = 'anonymous';
+      this.bgmEl = bgm;
+      this.bgmSource = ctx.createMediaElementSource(bgm);
+      this.bgmGain = ctx.createGain();
+      this.bgmGain.gain.value = this.muted || !this.bgmEnabled ? 0 : 0.44;
+      this.bgmAnalyser = ctx.createAnalyser();
+      this.bgmAnalyser.fftSize = 256;
+      this.bgmAnalyser.smoothingTimeConstant = 0.72;
+      this.bgmFreqData = new Uint8Array(this.bgmAnalyser.frequencyBinCount);
+      this.bgmSource.connect(this.bgmGain).connect(this.bgmAnalyser).connect(this.compressor);
+    } catch {}
+
     this.lastUpdateT = ctx.currentTime;
   }
 
@@ -410,6 +486,9 @@ export class AudioEngine {
     this.muted = muted;
     if (this.master && this.ctx) {
       this.master.gain.setTargetAtTime(muted ? 0 : 0.34, this.ctx.currentTime, 0.06);
+    }
+    if (this.bgmGain && this.ctx) {
+      this.bgmGain.gain.setTargetAtTime(muted || !this.bgmEnabled ? 0 : 0.44, this.ctx.currentTime, 0.06);
     }
   }
 
@@ -424,7 +503,9 @@ export class AudioEngine {
       this.rainFilter.frequency.setTargetAtTime(inTunnel ? 380 : 1350, t, 0.18);
     }
 
-    if (playing && this.rhythmMode) {
+    const bgmActive = !!(this.bgmEl && !this.bgmEl.paused && this.bgmEnabled && !this.muted);
+    // 仅在 BGM 未开启时用轻柔合成节拍器兜底，BGM 播放时 100% 让位给原曲鼓点！
+    if (playing && this.rhythmMode && !bgmActive) {
       const idx = Math.floor(t / this.beatPeriod);
       if (idx !== this.lastBeatIndex) {
         this.lastBeatIndex = idx;
@@ -432,12 +513,11 @@ export class AudioEngine {
       }
     }
 
-    if (playing && (comboMul >= 2.2 || this.rhythmMode)) {
-      const bpm = 128;
-      this.pulsePhase = (t * (bpm / 60)) % 1;
+    if (playing && !bgmActive && (comboMul >= 2.2 || this.rhythmMode)) {
+      this.pulsePhase = (t / this.beatPeriod) % 1;
       const env = Math.pow(Math.max(0, 1 - this.pulsePhase * 2.2), 2);
-      const level = Math.min(0.09, 0.05 + (comboMul - 2.2) * 0.012) * env;
-      const note = Math.floor(t * (bpm / 60) * 0.25) % 2 === 0 ? 55 : 49;
+      const level = Math.min(0.08, 0.045 + Math.max(0, comboMul - 2.2) * 0.01) * env;
+      const note = Math.floor(t / (this.beatPeriod * 4)) % 2 === 0 ? 55 : 49;
       this.pulseOsc.frequency.setTargetAtTime(note, t, 0.02);
       this.pulseGain.gain.setTargetAtTime(level, t, 0.03);
     } else {
@@ -834,11 +914,103 @@ export class AudioEngine {
     });
   }
 
+  /** 氮气点火瞬间的推背冲击声（温暖厚实涡轮增压吸气感） */
+  playNitroIgnite() {
+    if (!this.ctx || !this.master) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(115, t);
+    osc.frequency.exponentialRampToValueAtTime(320, t + 0.18);
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 580;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.linearRampToValueAtTime(0.2, t + 0.025);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.28);
+    osc.connect(lp).connect(g).connect(this.sfxBus);
+    osc.start(t);
+    osc.stop(t + 0.3);
+
+    if (this.noiseBuffer) {
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(280, t);
+      bp.frequency.exponentialRampToValueAtTime(680, t + 0.18);
+      bp.Q.value = 1.2;
+      const ng = ctx.createGain();
+      ng.gain.setValueAtTime(0.001, t);
+      ng.gain.linearRampToValueAtTime(0.22, t + 0.03);
+      ng.gain.exponentialRampToValueAtTime(0.001, t + 0.26);
+      src.connect(bp).connect(ng).connect(this.sfxBus);
+      src.start(t);
+      src.stop(t + 0.28);
+    }
+  }
+
+  /** 氮气耗尽断气泄压 + 空槽提醒（避免干按没反馈！） */
+  playNitroEmpty(isRetryClick = false) {
+    if (!this.ctx || !this.master) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+
+    if (isRetryClick) {
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(210, t);
+      osc.frequency.exponentialRampToValueAtTime(140, t + 0.08);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.11, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.09);
+      osc.connect(g).connect(this.master);
+      osc.start(t);
+      osc.stop(t + 0.1);
+      return;
+    }
+
+    // 断气泄压嘶声（620 -> 180Hz 温和下坠）
+    if (this.noiseBuffer) {
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(620, t);
+      bp.frequency.exponentialRampToValueAtTime(180, t + 0.36);
+      bp.Q.value = 1.5;
+      const ng = ctx.createGain();
+      ng.gain.setValueAtTime(0.001, t);
+      ng.gain.linearRampToValueAtTime(0.22, t + 0.025);
+      ng.gain.exponentialRampToValueAtTime(0.001, t + 0.38);
+      src.connect(bp).connect(ng).connect(this.sfxBus);
+      src.start(t);
+      src.stop(t + 0.4);
+    }
+    // 温和低沉双短提示音：330 -> 220Hz
+    [330, 220].forEach((hz, i) => {
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(hz, t + i * 0.09);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, t + i * 0.09);
+      g.gain.linearRampToValueAtTime(0.12, t + i * 0.09 + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.001, t + i * 0.09 + 0.14);
+      osc.connect(g).connect(this.master);
+      osc.start(t + i * 0.09);
+      osc.stop(t + i * 0.09 + 0.16);
+    });
+  }
+
   suspend() {
+    this.pauseBgm();
     if (this.ctx && this.ctx.state === 'running') this.ctx.suspend().catch(() => {});
   }
 
   resume() {
     if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
+    if (this.bgmEl && this.bgmEnabled && !this.muted) this.bgmEl.play().catch(() => {});
   }
 }
