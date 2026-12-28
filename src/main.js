@@ -38,6 +38,9 @@ import {
 import { createEventManager } from './events.js';
 import {
   getRecordedAiList,
+  getPreferredRecordedAi,
+  getPreferredRecordedAiId,
+  setPreferredRecordedAi,
   saveRecordedAi,
   deleteRecordedAi,
   clearRecordedAi,
@@ -76,8 +79,7 @@ let selectedCarId = 'ae86';
 let mode = 'timeattack'; // 'timeattack' | 'race' | 'record_ai'
 let totalLaps = 3;
 let aiCount = 2;
-let aiDifficulty = 'pro'; // 'rookie' | 'pro' | 'ace'
-let useRecordedAi = true;
+let aiDifficulty = 'pro'; // 'rookie' | 'pro' | 'ace'（车神自动绑定本图亲录跑圈基准）
 let aiRecFrames = [];
 let aiRecTimer = 0;
 let lastRecordedEntry = null;
@@ -148,32 +150,60 @@ function spawnAiRacers() {
   clearAiRacers();
   if (mode !== 'race') return;
   const trackLen = getTrackLength();
-  const recordedList = useRecordedAi ? getRecordedAiList(selectedMapId) : [];
   const pool = AI_LIGHT_POOL.filter((id) => id !== selectedCarId);
   const tints = [0x5ed4ff, 0xff7096, 0xffcb68];
 
+  // 「车神」难度直接以玩家本图亲录跑圈为核心基准（优先指定基准/最快圈），无亲录则优雅回退默认高水平车神 AI
+  const isAce = aiDifficulty === 'ace';
+  const allRecorded = isAce ? getRecordedAiList(selectedMapId) : [];
+  const primaryRec = isAce ? getPreferredRecordedAi(selectedMapId) : null;
+  const orderedRecs = primaryRec
+    ? [primaryRec, ...allRecorded.filter((r) => r.id !== primaryRec.id)]
+    : [];
+
+  // 多台车神 AI 基于同一亲录基准时的自然错位与微弱 pace 差异（绝不叠影、绝不橡皮筋作弊）
+  const aceSlotProfiles = [
+    { paceBase: 1.0, paceWaveAmp: 0.0, laneShift: 0.0, phaseOffset: 0.1, labelSuffix: '' },
+    { paceBase: 0.988, paceWaveAmp: 0.0055, laneShift: -1.25, phaseOffset: 0.36, labelSuffix: ' #2' },
+    { paceBase: 0.976, paceWaveAmp: 0.0065, laneShift: 1.25, phaseOffset: 0.62, labelSuffix: ' #3' },
+  ];
+
   for (let i = 0; i < aiCount; i++) {
-    const rec = recordedList[i] || null;
-    const cid = rec ? rec.carId : (pool[i % pool.length] || 'ae86');
+    const rec = isAce && primaryRec ? (orderedRecs[i] || primaryRec) : null;
+    const isReusedRec = !!(rec && i > 0 && !orderedRecs[i]);
+    const prof = aceSlotProfiles[i] || aceSlotProfiles[0];
+    // 复用同一条亲录基准时，给第 2/3 台车神搭配不同外观车型增加辨识度，同时忠实复刻亲录跑法
+    const cid = rec
+      ? (isReusedRec ? (pool[(i - 1) % pool.length] || rec.carId) : rec.carId)
+      : (pool[i % pool.length] || 'ae86');
     const spec = getCarSpec(cid);
     const rig = createCarRig(scene, { isAi: true, aiTint: tints[i % tints.length] });
-    const startTotalS = rec ? (rec.frames[0]?.[1] ?? (8 + i * 9)) : (8 + i * 9);
+    const initSample = rec ? sampleRecordedAi(rec, prof.phaseOffset, trackLen, 1.0) : null;
+    const startTotalS = initSample ? initSample.totalS : (8 + i * 9);
     const startS = wrapS(startTotalS, trackLen);
-    const startOff = rec ? (rec.frames[0]?.[2] ?? ((i % 2 === 0 ? 1 : -1) * 2.1)) : ((i % 2 === 0 ? 1 : -1) * 2.1);
+    const rh0 = roadAt(startS).roadHalf;
+    const startOff = initSample
+      ? THREE.MathUtils.clamp(initSample.offset + prof.laneShift, -(rh0 - 1.65), rh0 - 1.65)
+      : ((i % 2 === 0 ? 1 : -1) * 2.1);
     const ai = {
       id: i,
       carId: cid,
-      name: rec ? `★${rec.name}` : spec.shortName,
+      name: rec ? `★${rec.name}${isReusedRec ? prof.labelSuffix : ''}` : spec.shortName,
       recorded: rec,
-      startPhaseOffset: rec ? i * 0.38 : 0, // 多台亲录 AI 起步错位，绝不叠模穿车
+      recTime: rec ? prof.phaseOffset : 0,
+      paceBase: rec ? prof.paceBase : 1.0,
+      paceWaveAmp: rec ? prof.paceWaveAmp : 0,
+      paceWavePhase: i * 1.45,
+      laneShiftBase: rec ? prof.laneShift : 0,
+      startPhaseOffset: rec ? prof.phaseOffset : 0,
       rig,
       totalS: startTotalS,
       s: startS,
       lap: 1,
       offset: startOff,
       targetOffset: startOff,
-      speed: 72,
-      yaw: roadAt(startS).heading,
+      speed: initSample ? initSample.speed : 72,
+      yaw: initSample ? initSample.yaw : roadAt(startS).heading,
       lateral: 0,
       history: [],
       trailClock: 0,
@@ -220,11 +250,113 @@ function fmtLapTime(sec) {
   return `${String(m).padStart(2, '0')}:${String(sPart).padStart(2, '0')}.${String(cs).padStart(2, '0')}`;
 }
 
+function triggerJelly(el) {
+  if (!el || reduceMotion) return;
+  el.classList.remove('jelly-pop');
+  void el.offsetWidth;
+  el.classList.add('jelly-pop');
+}
+
+function setOverlayOpen(el, open) {
+  if (!el) return;
+  el.classList.toggle('is-open', !!open);
+  el.setAttribute('aria-hidden', open ? 'false' : 'true');
+}
+
+let activeDrawer = null;
+let quickConfigOpen = false;
+let garageExpanded = false;
+let launchTimer = null;
+
+function setGarageExpanded(open) {
+  garageExpanded = !!open;
+  $('upgradeCollapsible')?.classList.toggle('is-open', garageExpanded);
+  const btn = $('toggleGarageDetails');
+  if (btn) {
+    btn.setAttribute('aria-expanded', garageExpanded ? 'true' : 'false');
+    btn.textContent = garageExpanded ? '收起 ▴' : '改装 ▾';
+  }
+}
+
+function toggleQuickConfig(forceState = null) {
+  const next = forceState === null ? !quickConfigOpen : !!forceState;
+  quickConfigOpen = next;
+  const pop = $('quickConfigPop');
+  if (pop) {
+    pop.classList.toggle('is-open', quickConfigOpen);
+    pop.setAttribute('aria-hidden', quickConfigOpen ? 'false' : 'true');
+  }
+  const editBtn = $('pillEdit');
+  if (editBtn) {
+    editBtn.setAttribute('aria-expanded', quickConfigOpen ? 'true' : 'false');
+    editBtn.textContent = quickConfigOpen ? '完成 ▴' : '切换 ▾';
+  }
+}
+
+function openDrawer(name) {
+  toggleQuickConfig(false);
+  activeDrawer = name;
+  const backdrop = $('drawerBackdrop');
+  setOverlayOpen(backdrop, true);
+  setOverlayOpen($('settingsDrawer'), name === 'settings');
+  setOverlayOpen($('recorderDrawer'), name === 'recorder');
+  if (name === 'recorder') syncRecordedAiUI();
+  if (name === 'settings') syncGhostUI();
+}
+
+function closeDrawers() {
+  activeDrawer = null;
+  setOverlayOpen($('drawerBackdrop'), false);
+  setOverlayOpen($('settingsDrawer'), false);
+  setOverlayOpen($('recorderDrawer'), false);
+}
+
+function syncGhostUI() {
+  const statusEl = $('ghostStatusText');
+  const clearBtn = $('clearGhostBtn');
+  if (statusEl) {
+    statusEl.textContent = activeGhost
+      ? `已载入残影：${(activeGhost.car || 'AE86').toUpperCase()} · ${MAPS[activeGhost.map]?.name || activeGhost.map} (${fmtLapTime(activeGhost.time)})`
+      : '尚未载入外部残影挑战码';
+  }
+  clearBtn?.classList.toggle('hidden', !activeGhost);
+}
+
+function syncSummaryBar() {
+  const mapName = getActiveMap().name;
+  const modeText = mode === 'race' ? '人机对战' : mode === 'record_ai' ? '录制 AI' : '限时刷圈';
+  const diffText = aiDifficulty === 'ace' ? '车神 ★' : aiDifficulty === 'rookie' ? '新秀' : '老手';
+  if ($('pillMap')) $('pillMap').textContent = mapName;
+  if ($('pillMode')) $('pillMode').textContent = modeText;
+  const lapsPill = $('pillLaps');
+  if (lapsPill) {
+    lapsPill.classList.toggle('hidden', mode === 'record_ai');
+    lapsPill.textContent = `${totalLaps} 圈`;
+  }
+  const aiPill = $('pillAi');
+  if (aiPill) {
+    aiPill.classList.toggle('hidden', mode !== 'race');
+    aiPill.textContent = `${aiCount} AI · ${diffText}`;
+    aiPill.classList.toggle('is-ace', aiDifficulty === 'ace');
+  }
+  const pref = getPreferredRecordedAi(selectedMapId);
+  const aceHint = $('aceStatusHint');
+  const aceText = $('aceStatusText');
+  if (aceHint && aceText) {
+    const showAceHint = mode === 'race' && aiDifficulty === 'ace';
+    aceHint.classList.toggle('hidden', !showAceHint);
+    aceHint.classList.toggle('is-fallback', !pref);
+    aceText.textContent = pref
+      ? `★ 车神基准：${pref.name} · ${fmtLapTime(pref.lapTime)}`
+      : '当前无亲录数据，使用默认车神';
+  }
+}
+
 function refreshMenuMeta() {
   const rec = records[selectedMapId] || { bestScore: 0, bestLap: 0 };
   const pbEl = $('pbSummary');
   if (pbEl) {
-    pbEl.textContent = rec.bestLap > 0 ? `BEST LAP ${fmtLapTime(rec.bestLap)}` : 'BEST —';
+    pbEl.textContent = rec.bestLap > 0 ? `BEST ${fmtLapTime(rec.bestLap)}` : 'BEST —';
   }
   const spec = getCarSpec(selectedCarId);
   const stats = getUpgradedCarStats(spec);
@@ -236,32 +368,69 @@ function refreshMenuMeta() {
   if ($('statBoost')) $('statBoost').style.width = `${stats.boost}%`;
   renderUpgradePanel();
   syncRecordedAiUI();
+  syncGhostUI();
 }
 
 function syncRecordedAiUI() {
   const list = getRecordedAiList(selectedMapId);
-  const btn = $('useRecordedAiToggle');
-  if (btn) {
-    btn.textContent = list.length > 0
-      ? (useRecordedAi ? `亲录AI: 开 (${list.length}条)` : `亲录AI: 关 (${list.length}条)`)
-      : '亲录AI: 0条';
-    btn.classList.toggle('selected', useRecordedAi && list.length > 0);
+  const pref = getPreferredRecordedAi(selectedMapId);
+  const prefId = getPreferredRecordedAiId(selectedMapId);
+  const mapName = getActiveMap().name;
+
+  const badge = $('recCountBadge');
+  if (badge) badge.textContent = String(list.length);
+  $('openRecorderBtn')?.classList.toggle('has-data', list.length > 0);
+  if ($('recDrawerMapBadge')) $('recDrawerMapBadge').textContent = mapName;
+
+  const banner = $('recAceBanner');
+  const bannerText = $('recAceBannerText');
+  if (banner && bannerText) {
+    banner.classList.toggle('is-fallback', !pref);
+    bannerText.textContent = pref
+      ? `「车神」将直接贴合 ★ ${pref.name}（${fmtLapTime(pref.lapTime)}）的走线、刹车与氮气节奏并跑；多台车神自动做自然错位防叠影。`
+      : '当前无亲录数据，使用默认车神。点击下方按钮跑 1 圈即可录成你的专属车神 AI。';
   }
+
   const slotsEl = $('recordedAiSlots');
   if (slotsEl) {
-    slotsEl.classList.toggle('hidden', list.length === 0);
-    slotsEl.innerHTML = list.map((item) =>
-      `<span class="rec-slot-pill">★ ${item.name} · ${fmtLapTime(item.lapTime)}<button type="button" data-del-rec="${item.id}" title="删除此条">×</button></span>`
-    ).join('');
-    slotsEl.querySelectorAll('[data-del-rec]').forEach((delBtn) => {
-      delBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        deleteRecordedAi(selectedMapId, delBtn.dataset.delRec);
-        syncRecordedAiUI();
-        notify('已删除该条亲录 AI 数据', true);
+    if (!list.length) {
+      slotsEl.innerHTML = `<div class="rec-empty-tip">${mapName} 暂无亲录跑圈<br/>点击上方「开始录制本图 1 圈 AI」或导入 JSON</div>`;
+    } else {
+      slotsEl.innerHTML = list.map((item) => {
+        const isPref = item.id === prefId;
+        const spec = getCarSpec(item.carId);
+        return `<div class="rec-slot-card${isPref ? ' is-active' : ''}">
+          <button type="button" class="rec-slot-main" data-pin-rec="${item.id}" title="设为车神基准">
+            <div class="rec-slot-top">
+              <b>${item.name}</b>
+              ${isPref ? '<span class="rec-ace-tag">★ 车神基准</span>' : ''}
+            </div>
+            <div class="rec-slot-sub">${spec.shortName} · 单圈 ${fmtLapTime(item.lapTime)} · ${item.frames?.length || 0} 采样点</div>
+          </button>
+          <button type="button" class="rec-del-btn jelly-btn" data-del-rec="${item.id}" title="删除此条">×</button>
+        </div>`;
+      }).join('');
+
+      slotsEl.querySelectorAll('[data-pin-rec]').forEach((pinBtn) => {
+        pinBtn.addEventListener('click', () => {
+          setPreferredRecordedAi(selectedMapId, pinBtn.dataset.pinRec);
+          syncRecordedAiUI();
+          triggerJelly(pinBtn.closest('.rec-slot-card'));
+          notify('已设为「车神」AI 核心基准', true);
+        });
       });
-    });
+      slotsEl.querySelectorAll('[data-del-rec]').forEach((delBtn) => {
+        delBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          deleteRecordedAi(selectedMapId, delBtn.dataset.delRec);
+          syncRecordedAiUI();
+          notify('已删除该条亲录 AI 数据', true);
+        });
+      });
+    }
   }
+
+  syncSummaryBar();
   const startBtn = $('start');
   if (startBtn) {
     startBtn.innerHTML = mode === 'record_ai'
@@ -287,7 +456,7 @@ function renderUpgradePanel() {
     const cost = getUpgradeCost(lv);
     const canBuy = !isMax && credits >= cost;
     const pips = Array.from({ length: MAX_UPGRADE_LEVEL }, (_, i) => `<i class="${i < lv ? 'on' : ''}"></i>`).join('');
-    return `<div class="upg-row" title="${def.desc}"><span class="upg-name">${def.label}</span><div class="upg-pips">${pips}</div><button class="upg-btn" data-upg="${def.key}" ${canBuy ? '' : 'disabled'}>${isMax ? 'MAX' : `¥${cost}`}</button></div>`;
+    return `<div class="upg-row" title="${def.desc}"><span class="upg-name">${def.label}</span><div class="upg-pips">${pips}</div><button class="upg-btn jelly-btn" data-upg="${def.key}" ${canBuy ? '' : 'disabled'}>${isMax ? 'MAX' : `¥${cost}`}</button></div>`;
   }).join('');
 
   wrap.querySelectorAll('[data-upg]').forEach((btn) => {
@@ -494,7 +663,12 @@ function switchCar(carId) {
   selectedCarId = carId;
   const spec = getCarSpec(carId);
   audio.setCarProfile(spec.audioProfile);
-  document.querySelectorAll('.car-chip').forEach((el) => el.classList.toggle('selected', el.dataset.car === carId));
+  document.querySelectorAll('.car-chip').forEach((el) => {
+    const active = el.dataset.car === carId;
+    el.classList.toggle('selected', active);
+    if (active) triggerJelly(el);
+  });
+  triggerJelly($('carInfoCard'));
   refreshMenuMeta();
   if ($('carLoading')) $('carLoading').classList.remove('hidden');
   loadCarPrototype(carId)
@@ -517,7 +691,11 @@ function setQuality(q) {
   world.setQuality(quality);
   rain.setQuality(quality);
   effects.setQuality(quality);
-  document.querySelectorAll('[data-quality]').forEach((b) => b.classList.toggle('selected', b.dataset.quality === quality));
+  document.querySelectorAll('[data-quality]').forEach((b) => {
+    const active = b.dataset.quality === quality;
+    b.classList.toggle('selected', active);
+    if (active) triggerJelly(b);
+  });
 }
 
 function toggleHeadlights() {
@@ -671,16 +849,21 @@ function reset() {
 }
 
 function start() {
+  if (launchTimer) { clearTimeout(launchTimer); launchTimer = null; }
+  closeDrawers();
+  toggleQuickConfig(false);
+  $('menu')?.classList.remove('menu-launching');
   reset();
   state = 'playing';
-  introTimer = reduceMotion ? 0 : 0.9;
-  $('menu').classList.add('hidden');
-  $('result').classList.add('hidden');
-  $('pauseScreen').classList.add('hidden');
+  introTimer = reduceMotion ? 0 : 0.95;
+  setOverlayOpen($('menu'), false);
+  setOverlayOpen($('result'), false);
+  setOverlayOpen($('pauseScreen'), false);
   $('hud').classList.remove('hidden');
   $('touch').classList.toggle('hidden', !isTouch());
   const mapName = getActiveMap().name;
-  const diffLabel = aiDifficulty === 'ace' ? '车神' : aiDifficulty === 'rookie' ? '新秀' : '老手';
+  const hasAceRec = aiDifficulty === 'ace' && !!getPreferredRecordedAi(selectedMapId);
+  const diffLabel = aiDifficulty === 'ace' ? (hasAceRec ? '车神·亲录' : '车神') : aiDifficulty === 'rookie' ? '新秀' : '老手';
   $('modeLabel').textContent = mode === 'record_ai'
     ? `${mapName} · REC AI (1 LAP)`
     : mode === 'race'
@@ -695,16 +878,35 @@ function start() {
   last = performance.now();
 }
 
+/** 从主菜单点火出发：按钮果冻回弹 + 菜单四向弹性退场 + 3D 镜头同步推进切入赛道 */
+function launchFromMenu() {
+  if (state !== 'menu') { start(); return; }
+  closeDrawers();
+  toggleQuickConfig(false);
+  if (reduceMotion) { start(); return; }
+  if (launchTimer) return;
+  audio.start();
+  $('menu')?.classList.add('menu-launching');
+  launchTimer = setTimeout(() => {
+    launchTimer = null;
+    start();
+  }, 190);
+}
+
 function returnToMenu() {
+  if (launchTimer) { clearTimeout(launchTimer); launchTimer = null; }
   state = 'menu';
   clearAiRacers();
-  $('pauseScreen').classList.add('hidden');
-  $('result').classList.add('hidden');
+  closeDrawers();
+  toggleQuickConfig(false);
+  $('menu')?.classList.remove('menu-launching');
+  setOverlayOpen($('pauseScreen'), false);
+  setOverlayOpen($('result'), false);
   $('hud').classList.add('hidden');
   $('touch').classList.add('hidden');
   $('toast')?.classList.remove('show');
   $('eventAlert')?.classList.remove('show');
-  $('menu').classList.remove('hidden');
+  setOverlayOpen($('menu'), true);
   audio.updateGutter(0, 0);
   audio.setEnvironment({ inTunnel: false, comboMul: 1, playing: false });
   audio.setMenuAmbient(true);
@@ -738,7 +940,7 @@ function showResult() {
   state = 'result';
   $('hud').classList.add('hidden');
   $('touch').classList.add('hidden');
-  $('result').classList.remove('hidden');
+  setOverlayOpen($('result'), true);
   audio.updateGutter(0, 0);
   audio.setEnvironment({ inTunnel: false, comboMul: 1, playing: false });
   audio.setMenuAmbient(true);
@@ -821,14 +1023,14 @@ function showResult() {
 function pause() {
   if (state === 'playing') {
     state = 'paused';
-    $('pauseScreen').classList.remove('hidden');
+    setOverlayOpen($('pauseScreen'), true);
     $('touch').classList.add('hidden');
     audio.updateGutter(0, 0);
     audio.setEnvironment({ inTunnel: false, comboMul: 1, playing: false });
     audio.suspend();
   } else if (state === 'paused') {
     state = 'playing';
-    $('pauseScreen').classList.add('hidden');
+    setOverlayOpen($('pauseScreen'), false);
     $('touch').classList.toggle('hidden', !isTouch());
     audio.resume();
     last = performance.now();
@@ -957,20 +1159,44 @@ function updateAiRacers(dt) {
 
     if (ai.recorded) {
       // ================================================================
-      // 玩家亲录王牌 AI：1:1 复刻你亲自跑出来的走线、漂移、刹车与开氮气时刻！
+      // 「车神」亲录核心 AI：严格贴合你录制的走线、刹车点、漂移角与氮气节奏（无橡皮筋作弊！）
+      // 多台车神采用微弱自然 pace 节律与平滑路线偏置，绝不重叠穿模，多圈无缝闭环
       // ================================================================
-      const sample = sampleRecordedAi(ai.recorded, elapsed + (ai.startPhaseOffset || 0), trackLen, diffCfg.paceScale);
+      const paceNow = ai.paceBase + Math.sin(elapsed * 0.42 + (ai.paceWavePhase || 0)) * (ai.paceWaveAmp || 0);
+      ai.recTime = (ai.recTime || 0) + dt * paceNow;
+      const sample = sampleRecordedAi(ai.recorded, ai.recTime, trackLen, 1.0);
       if (sample) {
         ai.totalS = sample.totalS;
         ai.s = sample.s;
         ai.lap = Math.min(totalLaps, sample.lap);
-        ai.offset = sample.offset;
+        const rp = roadAt(ai.s);
+        const rh = rp.roadHalf;
+        const waveLane = ai.laneShiftBase
+          ? ai.laneShiftBase * (0.82 + 0.28 * Math.sin(elapsed * 0.36 + ai.id * 2.1))
+          : 0;
+        let desiredOff = THREE.MathUtils.clamp(sample.offset + waveLane, -(rh - 1.65), rh - 1.65);
+        // 多台车神防贴身叠影微避让（仅柔调横向走线，绝不干扰圈速与刹车出弯节奏）
+        for (let j = 0; j < i; j++) {
+          const other = aiRacers[j];
+          const dsOther = Math.abs(signedTrackDelta(ai.s, other.s, trackLen));
+          const doffOther = desiredOff - other.offset;
+          if (dsOther < 7.5 && Math.abs(doffOther) < 2.2) {
+            const pushSign = doffOther >= 0 ? 1 : -1;
+            desiredOff = THREE.MathUtils.clamp(other.offset + pushSign * 2.35, -(rh - 1.6), rh - 1.6);
+          }
+        }
+        // 与玩家贴近时轻柔侧移防穿车
+        const dsPlayer = Math.abs(signedTrackDelta(ai.s, s, trackLen));
+        if (dsPlayer < 5.5 && Math.abs(desiredOff - offset) < 1.95) {
+          const evade = desiredOff >= offset ? 1 : -1;
+          desiredOff = THREE.MathUtils.clamp(offset + evade * 2.1, -(rh - 1.6), rh - 1.6);
+        }
+        ai.offset = THREE.MathUtils.damp(ai.offset, desiredOff, 7.5, dt);
         ai.yaw = sample.yaw;
-        ai.speed = sample.speed;
+        ai.speed = sample.speed * paceNow;
         aiDrifting = sample.drift;
         aiBoosting = sample.boost;
         aiBraking = sample.brake;
-        const rp = roadAt(ai.s);
         driftVisual = wrapAngle(ai.yaw - rp.heading);
       }
     } else {
@@ -1983,6 +2209,7 @@ function drawMap() {
 }
 
 function syncPrefsUI() {
+  document.body.classList.toggle('reduce-motion', reduceMotion);
   const mt = $('motionToggle');
   if (mt) {
     mt.textContent = reduceMotion ? '减弱震动: 开' : '减弱震动: 关';
@@ -2010,17 +2237,22 @@ function updateCamera(dt, t, renderS, renderOffset, renderYaw) {
   const road = roadAt(renderS);
 
   if (state === 'menu') {
-    const orbit = road.heading + 0.62 + Math.sin(t * 0.24) * 0.18;
-    const dist = mobile ? 7.6 : 6.2;
-    desiredCamera.set(p.x + Math.sin(orbit) * dist, p.y + 1.85 + Math.sin(t * 0.35) * 0.1, p.z + Math.cos(orbit) * dist);
-    desiredLook.set(p.x - Math.sin(road.heading) * 1.4, p.y + 0.78, p.z - Math.cos(road.heading) * 1.4);
+    const orbit = road.heading + (mobile ? 0.64 : 0.62) + Math.sin(t * 0.24) * 0.14;
+    const dist = mobile ? 8.8 : 6.6;
+    desiredCamera.set(p.x + Math.sin(orbit) * dist, p.y + (mobile ? 2.15 : 1.82) + Math.sin(t * 0.35) * 0.08, p.z + Math.cos(orbit) * dist);
+    // 移动端拉远并压低注视点让整辆车完整悬在屏幕上半部正中留白；桌面端微偏右避开左下标题
+    desiredLook.set(
+      p.x - Math.sin(road.heading) * (mobile ? 0.35 : 0.85) - road.rightX * (mobile ? 0.15 : 0.45),
+      p.y + (mobile ? -0.68 : 0.55),
+      p.z - Math.cos(road.heading) * (mobile ? 0.35 : 0.85) - road.rightZ * (mobile ? 0.15 : 0.45)
+    );
     if (!camReady) { camera.position.copy(desiredCamera); lookTarget.copy(desiredLook); camHeading = road.heading; camReady = true; }
     else {
       camera.position.lerp(desiredCamera, expAlpha(3.4, dt));
       lookTarget.lerp(desiredLook, expAlpha(4.0, dt));
     }
     camera.lookAt(lookTarget);
-    camera.fov = THREE.MathUtils.lerp(camera.fov, mobile ? 56 : 50, expAlpha(2.5, dt));
+    camera.fov = THREE.MathUtils.lerp(camera.fov, mobile ? 55 : 49, expAlpha(2.5, dt));
     camera.updateProjectionMatrix();
     return;
   }
@@ -2040,16 +2272,21 @@ function updateCamera(dt, t, renderS, renderOffset, renderYaw) {
 
   if (state === 'playing' && introTimer > 0) {
     introTimer = Math.max(0, introTimer - dt);
-    const prog = 1 - introTimer / 0.9;
-    const orbit = lerpAngle(renderYaw + 1.65, renderYaw, prog * prog);
-    const dist = THREE.MathUtils.lerp(5.8, mobile ? 12.8 : 9.6, prog);
-    const h = THREE.MathUtils.lerp(1.45, mobile ? 4.9 : 3.9, prog);
+    const prog = 1 - introTimer / 0.95;
+    // 带极微弹性过冲的阻尼弹簧推进曲线：从车库侧角俯冲推进到车尾追尾机位
+    const easeSpring = 1 - Math.exp(-5.4 * prog) * Math.cos(prog * Math.PI * 1.15);
+    const targetDist = camMode === 'near' ? (mobile ? 9.2 : 6.5) : (mobile ? 12.8 : 9.5);
+    const targetH = camMode === 'near' ? (mobile ? 3.1 : 2.38) : (mobile ? 4.7 : 3.85);
+    const orbit = lerpAngle(renderYaw + 0.85, renderYaw, Math.min(1, easeSpring));
+    const dist = THREE.MathUtils.lerp(5.9, targetDist, easeSpring);
+    const h = THREE.MathUtils.lerp(1.65, targetH, easeSpring);
     desiredCamera.set(p.x + Math.sin(orbit) * dist, p.y + h, p.z + Math.cos(orbit) * dist);
-    desiredLook.set(p.x - Math.sin(renderYaw) * (2 + prog * 10), p.y + 1.05, p.z - Math.cos(renderYaw) * (2 + prog * 10));
-    camera.position.lerp(desiredCamera, expAlpha(8.5, dt));
-    lookTarget.lerp(desiredLook, expAlpha(9.5, dt));
+    desiredLook.set(p.x - Math.sin(renderYaw) * (2.2 + prog * 12), p.y + 1.08, p.z - Math.cos(renderYaw) * (2.2 + prog * 12));
+    camera.position.lerp(desiredCamera, expAlpha(10.5, dt));
+    lookTarget.lerp(desiredLook, expAlpha(11.0, dt));
     camera.lookAt(lookTarget);
-    camera.fov = THREE.MathUtils.lerp(camera.fov, mobile ? 80 : 70, expAlpha(3.2, dt));
+    const fovPulse = Math.sin(prog * Math.PI) * 5.2;
+    camera.fov = THREE.MathUtils.lerp(camera.fov, (mobile ? 78 : 69) + fovPulse, expAlpha(4.8, dt));
     camera.updateProjectionMatrix();
     return;
   }
@@ -2342,8 +2579,15 @@ window.addEventListener('keydown', (e) => {
     audio.startBgm(false);
   }
   keys.add(e.code);
-  if (e.code === 'Escape' || e.code === 'KeyP') pause();
-  if (e.code === 'Enter' && (state === 'menu' || state === 'result')) start();
+  if (e.code === 'Escape') {
+    if ($('copyModal')?.classList.contains('is-open')) { setOverlayOpen($('copyModal'), false); return; }
+    if (activeDrawer) { closeDrawers(); return; }
+    if (quickConfigOpen) { toggleQuickConfig(false); return; }
+    pause();
+    return;
+  }
+  if (e.code === 'KeyP') pause();
+  if (e.code === 'Enter' && (state === 'menu' || state === 'result') && !activeDrawer) launchFromMenu();
 });
 window.addEventListener('keyup', (e) => keys.delete(e.code));
 window.addEventListener('blur', () => { keys.clear(); touch.clear(); if (state === 'playing') pause(); });
@@ -2408,12 +2652,14 @@ for (const btn of document.querySelectorAll('[data-map]')) {
   btn.addEventListener('click', () => {
     selectedMapId = btn.dataset.map;
     document.querySelectorAll('[data-map]').forEach((b) => b.classList.toggle('selected', b === btn));
+    triggerJelly(btn);
+    triggerJelly($('pillMap'));
     rebuildWorld();
   });
 }
 function syncModeRows() {
   $('aiCountRow')?.classList.toggle('hidden', mode !== 'race');
-  $('recordedAiRow')?.classList.toggle('hidden', mode !== 'race' && mode !== 'record_ai');
+  $('aiDiffRow')?.classList.toggle('hidden', mode !== 'race');
   $('lapsRow')?.classList.toggle('hidden', mode === 'record_ai');
   syncRecordedAiUI();
 }
@@ -2422,6 +2668,8 @@ for (const btn of document.querySelectorAll('[data-mode]')) {
   btn.addEventListener('click', () => {
     mode = btn.dataset.mode;
     document.querySelectorAll('[data-mode]').forEach((b) => b.classList.toggle('selected', b === btn));
+    triggerJelly(btn);
+    triggerJelly($('pillMode'));
     syncModeRows();
   });
 }
@@ -2429,28 +2677,71 @@ for (const btn of document.querySelectorAll('[data-laps]')) {
   btn.addEventListener('click', () => {
     totalLaps = Math.max(1, Number(btn.dataset.laps) || 3);
     document.querySelectorAll('[data-laps]').forEach((b) => b.classList.toggle('selected', b === btn));
+    triggerJelly(btn);
+    triggerJelly($('pillLaps'));
+    syncSummaryBar();
   });
 }
 for (const btn of document.querySelectorAll('[data-ai]')) {
   btn.addEventListener('click', () => {
     aiCount = Number(btn.dataset.ai) || 2;
     document.querySelectorAll('[data-ai]').forEach((b) => b.classList.toggle('selected', b === btn));
+    triggerJelly(btn);
+    triggerJelly($('pillAi'));
+    syncSummaryBar();
   });
 }
 for (const btn of document.querySelectorAll('[data-aidiff]')) {
   btn.addEventListener('click', () => {
     aiDifficulty = btn.dataset.aidiff || 'pro';
     document.querySelectorAll('[data-aidiff]').forEach((b) => b.classList.toggle('selected', b === btn));
+    triggerJelly(btn);
+    triggerJelly($('pillAi'));
+    syncSummaryBar();
   });
 }
-$('useRecordedAiToggle')?.addEventListener('click', () => {
-  useRecordedAi = !useRecordedAi;
-  syncRecordedAiUI();
+
+// 状态胶囊条与快捷配置浮条交互
+for (const pill of document.querySelectorAll('#raceSummaryBar .summary-pill')) {
+  pill.addEventListener('click', (e) => {
+    e.stopPropagation();
+    toggleQuickConfig();
+  });
+}
+$('closeQuickConfig')?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  toggleQuickConfig(false);
+});
+document.addEventListener('pointerdown', (e) => {
+  if (!quickConfigOpen) return;
+  const pop = $('quickConfigPop');
+  const bar = $('raceSummaryBar');
+  if (pop?.contains(e.target) || bar?.contains(e.target)) return;
+  toggleQuickConfig(false);
+});
+
+// 车库属性改装折叠 + 独立设置/亲录抽屉
+$('toggleGarageDetails')?.addEventListener('click', () => {
+  setGarageExpanded(!garageExpanded);
+  triggerJelly($('carInfoCard'));
+});
+$('openSettingsBtn')?.addEventListener('click', () => openDrawer('settings'));
+$('openRecorderBtn')?.addEventListener('click', () => openDrawer('recorder'));
+$('aceStatusHint')?.addEventListener('click', () => openDrawer('recorder'));
+$('drawerBackdrop')?.addEventListener('click', closeDrawers);
+for (const closeBtn of document.querySelectorAll('[data-close-drawer]')) {
+  closeBtn.addEventListener('click', closeDrawers);
+}
+$('goRecordAiBtn')?.addEventListener('click', () => {
+  mode = 'record_ai';
+  document.querySelectorAll('[data-mode]').forEach((b) => b.classList.toggle('selected', b.dataset.mode === 'record_ai'));
+  syncModeRows();
+  launchFromMenu();
 });
 $('exportAiBtn')?.addEventListener('click', () => {
   const json = exportRecordedAiJson(selectedMapId);
   if (!getRecordedAiList(selectedMapId).length) {
-    notify('当前地图尚无亲录 AI 数据，请先选「录制 AI」跑 1 圈', true);
+    notify('当前地图尚无亲录 AI 数据，请先录制 1 圈', true);
     return;
   }
   openCopyFallbackModal(json, '复制当前地图亲录 AI 数据（JSON，可发给朋友导入）：');
@@ -2500,6 +2791,7 @@ function toggleBgm() {
   audio.start();
   audio.setBgmEnabled(!audio.bgmEnabled);
   syncBgmUI();
+  triggerJelly($('bgmMenuToggle'));
   notify(audio.bgmEnabled ? 'BGM ON  //  Tokyo Drift (127 BPM)' : 'BGM OFF  //  纯引擎与雨声', true);
 }
 $('bgmBtn')?.addEventListener('click', (e) => { e.preventDefault(); toggleBgm(); });
@@ -2511,7 +2803,7 @@ for (const btn of document.querySelectorAll('.car-chip')) {
   btn.addEventListener('click', () => switchCar(btn.dataset.car));
 }
 
-$('start').onclick = start;
+$('start').onclick = launchFromMenu;
 $('restart').onclick = start;
 $('backMenu').onclick = returnToMenu;
 $('pauseMenu').onclick = returnToMenu;
@@ -2524,6 +2816,7 @@ $('motionToggle')?.addEventListener('click', () => {
   reduceMotion = !reduceMotion;
   try { localStorage.setItem('akina01_reduce_motion', reduceMotion ? '1' : '0'); } catch {}
   syncPrefsUI();
+  triggerJelly($('motionToggle'));
 });
 
 /** 三级降级安全复制（兼容 HTTP / 局域网非安全上下文，100% 带弹窗兜底） */
@@ -2534,7 +2827,7 @@ function openCopyFallbackModal(text, hint) {
   if (h && hint) h.textContent = hint;
   if (modal && inp) {
     inp.value = text;
-    modal.classList.remove('hidden');
+    setOverlayOpen(modal, true);
     requestAnimationFrame(() => { inp.focus(); inp.select(); });
   }
 }
@@ -2569,7 +2862,7 @@ async function copyTextSafe(text) {
   return execOk ? 'execCommand+modal' : 'manual';
 }
 
-$('copyModalClose')?.addEventListener('click', () => $('copyModal')?.classList.add('hidden'));
+$('copyModalClose')?.addEventListener('click', () => setOverlayOpen($('copyModal'), false));
 $('copyModalSelectBtn')?.addEventListener('click', () => {
   const inp = $('copyModalInput');
   if (!inp) return;
@@ -2578,13 +2871,15 @@ $('copyModalSelectBtn')?.addEventListener('click', () => {
   inp.setSelectionRange(0, inp.value.length);
   let ok = false;
   try { ok = !!document.execCommand('copy'); } catch {}
-  notify(ok ? '已复制 Ghost 分享链接' : '已全选链接，请按 Ctrl+C 复制', true);
+  notify(ok ? '已复制分享内容' : '已全选，请按 Ctrl+C 复制', true);
 });
 
 $('challengeRecAiBtn')?.addEventListener('click', () => {
   mode = 'race';
-  useRecordedAi = true;
+  aiDifficulty = 'ace';
+  if (lastRecordedEntry) setPreferredRecordedAi(selectedMapId, lastRecordedEntry.id);
   document.querySelectorAll('[data-mode]').forEach((b) => b.classList.toggle('selected', b.dataset.mode === 'race'));
+  document.querySelectorAll('[data-aidiff]').forEach((b) => b.classList.toggle('selected', b.dataset.aidiff === 'ace'));
   syncModeRows();
   start();
 });
@@ -2612,7 +2907,13 @@ $('importGhostBtn')?.addEventListener('click', () => {
     document.querySelectorAll('[data-map]').forEach((b) => b.classList.toggle('selected', b.dataset.map === selectedMapId));
     rebuildWorld();
   }
+  syncGhostUI();
   notify(`已载入残影 (${g.car.toUpperCase()})`, true);
+});
+$('clearGhostBtn')?.addEventListener('click', () => {
+  activeGhost = null;
+  syncGhostUI();
+  notify('已清除外部残影', true);
 });
 function toggleSteerMode() {
   steerMode = steerMode === 'arcade' ? 'manual' : 'arcade';
@@ -2620,6 +2921,7 @@ function toggleSteerMode() {
   if (btn) {
     btn.textContent = steerMode === 'arcade' ? '操控: 轻盈街机' : '操控: 硬核手动';
     btn.classList.toggle('selected', steerMode === 'arcade');
+    triggerJelly(btn);
   }
 }
 $('steerModeToggle')?.addEventListener('click', toggleSteerMode);
@@ -2631,6 +2933,7 @@ function toggleRacingLine() {
   if (btn) {
     btn.textContent = racingLineOn ? '走线引导: 开' : '走线引导: 关';
     btn.classList.toggle('selected', racingLineOn);
+    triggerJelly(btn);
   }
   if (state === 'playing') notify(racingLineOn ? 'RACING LINE  //  走线引导已开启' : 'RACING LINE  //  走线引导已关闭', true);
 }
@@ -2641,6 +2944,7 @@ $('gimmickToggle')?.addEventListener('click', () => {
   if (gt) {
     gt.textContent = gimmickEnabled ? '车型机制: 开' : '车型机制: 关';
     gt.classList.toggle('selected', gimmickEnabled);
+    triggerJelly(gt);
   }
 });
 $('rhythmToggle')?.addEventListener('click', () => {
@@ -2652,6 +2956,7 @@ $('rhythmToggle')?.addEventListener('click', () => {
   if (rt) {
     rt.textContent = rhythmMode ? '卡拍漂移: 开' : '卡拍漂移: 关';
     rt.classList.toggle('selected', rhythmMode);
+    triggerJelly(rt);
   }
 });
 
@@ -2706,9 +3011,15 @@ window.__AKINA__ = {
       steerMode,
       shockTimer,
       aiDifficulty,
-      useRecordedAi,
+      aceBase: (() => {
+        const p = getPreferredRecordedAi(selectedMapId);
+        return p ? { id: p.id, name: p.name, carId: p.carId, lapTime: p.lapTime } : null;
+      })(),
       recordedAiCount: getRecordedAiList(selectedMapId).length,
       aiRecFrameCount: aiRecFrames.length,
+      activeDrawer,
+      quickConfigOpen,
+      garageExpanded,
       suspension: {
         roll: +suspRoll.toFixed(4),
         pitch: +suspPitch.toFixed(4),

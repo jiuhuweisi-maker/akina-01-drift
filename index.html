@@ -24,7 +24,7 @@
 </div>
 <div id="beatJudge" class="beat-judge"></div>
 <div class="toast" id="toast"></div>
-<div id="copyModal" class="copy-modal hidden"><div class="copy-modal-card"><b>复制 Ghost 分享链接</b><small id="copyModalHint">当前为非 HTTPS 预览环境，可点击下方按钮或按 Ctrl+C 复制：</small><input id="copyModalInput" type="text" readonly/><div class="copy-modal-actions"><button id="copyModalSelectBtn" class="chip selected" type="button">一键复制 / 全选</button><button id="copyModalClose" class="chip" type="button">关闭</button></div></div></div>
+<div id="copyModal" class="copy-modal"><div class="copy-modal-card"><b>复制分享数据</b><small id="copyModalHint">当前为非 HTTPS 预览环境，可点击下方按钮或按 Ctrl+C 复制：</small><input id="copyModalInput" type="text" readonly/><div class="copy-modal-actions"><button id="copyModalSelectBtn" class="chip selected jelly-btn" type="button">一键复制 / 全选</button><button id="copyModalClose" class="chip jelly-btn" type="button">关闭</button></div></div></div>
 <div id="touch" class="hidden">
   <div class="touch-left" id="steerPad">
     <button data-control="left" class="steer-btn" aria-label="左转">‹</button>
@@ -44,91 +44,200 @@
 </div>
 <div id="perfHud" class="perf-hud hidden">FPS 60</div>
 
-<div id="menu" class="overlay">
+<!-- 主界面：极简留白布局，中央完整让出 3D 雨夜实车与赛道起点 -->
+<div id="menu" class="overlay is-open">
   <div class="menu-shell">
-    <div class="menu-top"><span class="diamond">◆</span> PROJECT AKINA <button id="bgmUnlockHint" class="bgm-unlock-pill hidden" type="button">♪ 点击任意处开启 BGM</button><span class="menu-top-right">雨の環線 / CIRCUIT</span></div>
+    <div class="menu-top">
+      <div class="menu-top-left">
+        <span class="diamond">◆</span> PROJECT AKINA
+        <button id="bgmUnlockHint" class="bgm-unlock-pill hidden jelly-btn" type="button">♪ 点击任意处开启 BGM</button>
+      </div>
+      <div class="menu-top-actions">
+        <button id="openRecorderBtn" class="top-action-btn jelly-btn" type="button" aria-label="打开亲录AI管理">
+          <span>★ 亲录 AI</span><em id="recCountBadge" class="top-badge">0</em>
+        </button>
+        <button id="openSettingsBtn" class="top-action-btn jelly-btn" type="button" aria-label="打开设置">
+          <span>⚙ 设置</span>
+        </button>
+        <span class="menu-top-right">雨の環線 / CIRCUIT</span>
+      </div>
+    </div>
+
     <div class="menu-body">
       <div class="menu-panel">
-        <p class="overline">NIGHT CIRCUIT DRIFT <span>6 CARS · 2 LOOPS · MULTI-LAP</span></p>
-        <h1>AKINA<span> 01</span></h1>
-        <div class="cfg-row">
-          <span class="cfg-label">地图</span>
-          <button class="chip selected" data-map="akina">秋名山环线</button>
-          <button class="chip" data-map="shibuya">赛博涩谷环线</button>
-          <span class="pb-inline" id="pbSummary">BEST —</span>
+        <div class="brand-hero">
+          <p class="overline">NIGHT CIRCUIT DRIFT <span id="pbSummary" class="pb-inline">BEST —</span></p>
+          <h1>AKINA<span> 01</span></h1>
         </div>
-        <div class="cfg-row">
-          <span class="cfg-label">模式</span>
-          <button class="chip selected" data-mode="timeattack">限时刷圈</button>
-          <button class="chip" data-mode="race">人机对战</button>
-          <button class="chip" data-mode="record_ai">录制 AI</button>
+
+        <!-- 快捷赛制切换浮条（默认收起，点击下方状态胶囊果冻弹开） -->
+        <div id="quickConfigPop" class="quick-config-pop" aria-hidden="true">
+          <div class="quick-pop-head">
+            <span>赛制快捷配置</span>
+            <button id="closeQuickConfig" class="icon-close-btn jelly-btn" type="button" aria-label="收起配置">✕</button>
+          </div>
+          <div class="cfg-row">
+            <span class="cfg-label">地图</span>
+            <button class="chip selected jelly-btn" data-map="akina" type="button">秋名山环线</button>
+            <button class="chip jelly-btn" data-map="shibuya" type="button">赛博涩谷环线</button>
+          </div>
+          <div class="cfg-row">
+            <span class="cfg-label">模式</span>
+            <button class="chip selected jelly-btn" data-mode="timeattack" type="button">限时刷圈</button>
+            <button class="chip jelly-btn" data-mode="race" type="button">人机对战</button>
+            <button class="chip jelly-btn" data-mode="record_ai" type="button">录制 AI</button>
+          </div>
+          <div class="cfg-row" id="lapsRow">
+            <span class="cfg-label">圈数</span>
+            <button class="chip jelly-btn" data-laps="1" type="button">1 圈</button>
+            <button class="chip selected jelly-btn" data-laps="3" type="button">3 圈</button>
+            <button class="chip jelly-btn" data-laps="5" type="button">5 圈</button>
+          </div>
+          <div class="cfg-row hidden" id="aiCountRow">
+            <span class="cfg-label">数量</span>
+            <button class="chip jelly-btn" data-ai="1" type="button">1 AI</button>
+            <button class="chip selected jelly-btn" data-ai="2" type="button">2 AI</button>
+            <button class="chip jelly-btn" data-ai="3" type="button">3 AI</button>
+          </div>
+          <div class="cfg-row hidden" id="aiDiffRow">
+            <span class="cfg-label">难度</span>
+            <button class="chip jelly-btn" data-aidiff="rookie" type="button">新秀</button>
+            <button class="chip selected jelly-btn" data-aidiff="pro" type="button">老手</button>
+            <button class="chip jelly-btn" data-aidiff="ace" type="button">车神 ★</button>
+          </div>
         </div>
-        <div class="cfg-row" id="lapsRow">
-          <span class="cfg-label">圈数</span>
-          <button class="chip" data-laps="1">1 圈</button>
-          <button class="chip selected" data-laps="3">3 圈</button>
-          <button class="chip" data-laps="5">5 圈</button>
+
+        <!-- 主屏唯一一行紧凑状态胶囊（点任意胶囊即可果冻弹开切换） -->
+        <div class="race-summary-bar" id="raceSummaryBar">
+          <button class="summary-pill jelly-btn" id="pillMap" type="button">秋名山环线</button>
+          <button class="summary-pill jelly-btn" id="pillMode" type="button">限时刷圈</button>
+          <button class="summary-pill jelly-btn" id="pillLaps" type="button">3 圈</button>
+          <button class="summary-pill hidden jelly-btn" id="pillAi" type="button">2 AI · 老手</button>
+          <button class="summary-pill pill-edit jelly-btn" id="pillEdit" type="button" aria-expanded="false">切换 ▾</button>
         </div>
-        <div class="cfg-row hidden" id="aiCountRow">
-          <span class="cfg-label">对手</span>
-          <button class="chip" data-ai="1">1 AI</button>
-          <button class="chip selected" data-ai="2">2 AI</button>
-          <button class="chip" data-ai="3">3 AI</button>
-          <button class="chip" data-aidiff="rookie">新秀</button>
-          <button class="chip selected" data-aidiff="pro">老手</button>
-          <button class="chip" data-aidiff="ace">车神</button>
-        </div>
-        <div class="cfg-row hidden" id="recordedAiRow">
-          <span class="cfg-label">亲录</span>
-          <button class="chip selected" id="useRecordedAiToggle" type="button">亲录AI: 0条</button>
-          <button class="chip" id="exportAiBtn" type="button">导出</button>
-          <button class="chip" id="importAiBtn" type="button">导入</button>
-          <button class="chip" id="clearAiBtn" type="button">清空</button>
-          <div id="recordedAiSlots" class="rec-ai-slots hidden"></div>
-        </div>
-        <div class="cfg-row">
-          <span class="cfg-label">画质</span>
-          <button class="chip selected" data-quality="high">高画质</button>
-          <button class="chip" data-quality="low">低画质(稳帧)</button>
-          <button class="chip" id="motionToggle" type="button">减弱震动: 关</button>
-        </div>
-        <div class="cfg-row">
-          <span class="cfg-label">玩法</span>
-          <button class="chip selected" id="steerModeToggle" type="button">操控: 轻盈街机</button>
-          <button class="chip selected" id="bgmMenuToggle" type="button">BGM: 开</button>
-          <button class="chip selected" id="racingLineToggle" type="button">走线引导: 开</button>
-          <button class="chip selected" id="gimmickToggle" type="button">车型机制: 开</button>
-          <button class="chip" id="rhythmToggle" type="button">卡拍漂移: 关</button>
-          <button class="chip" id="importGhostBtn" type="button">导入残影码</button>
-        </div>
-        <button id="start" class="primary">点火出发 <span>START ↗</span></button>
+
+        <!-- 「车神」亲录状态极简副行（仅选车神时展示，清楚标明亲录基准或默认回退） -->
+        <button id="aceStatusHint" class="ace-status-hint hidden jelly-btn" type="button">
+          <span class="ace-dot"></span><span id="aceStatusText">当前无亲录数据，使用默认车神</span><em>管理 ↗</em>
+        </button>
+
+        <button id="start" class="primary jelly-btn" type="button">点火出发 <span>START ↗</span></button>
       </div>
-      <div class="car-info-card">
-        <div class="car-info-head"><b id="carTitle">Toyota AE86 Trueno</b><span id="creditsBadge" class="credits-badge">¥ 500 CR</span><span id="carLoading" class="car-loading hidden">LOADING...</span></div>
-        <small id="carTag">轻巧易甩尾 · 秋名山传说</small>
+
+      <!-- 右侧简洁可折叠车库属性与改装面板 -->
+      <div class="car-info-card" id="carInfoCard">
+        <div class="car-info-head">
+          <div class="car-title-wrap">
+            <b id="carTitle">Toyota AE86 Trueno</b>
+            <small id="carTag">轻巧易甩尾 · 秋名山传说</small>
+          </div>
+          <div class="car-head-right">
+            <span id="creditsBadge" class="credits-badge">¥ 500 CR</span>
+            <button id="toggleGarageDetails" class="garage-fold-btn jelly-btn" type="button" aria-expanded="false">改装 ▾</button>
+          </div>
+        </div>
+        <span id="carLoading" class="car-loading hidden">LOADING...</span>
         <div class="stat-bars">
           <div><span>极速</span><i><b id="statSpeed" style="width:70%"></b></i></div>
           <div><span>漂移</span><i><b id="statDrift" style="width:94%"></b></i></div>
           <div><span>抓地</span><i><b id="statGrip" style="width:68%"></b></i></div>
           <div><span>爆发</span><i><b id="statBoost" style="width:76%"></b></i></div>
         </div>
-        <div class="upgrade-box">
-          <div class="upgrade-head"><span>车库改装 UPGRADES</span><small id="upgradeSummary">LV 0 / 20</small></div>
-          <div id="upgradeRows" class="upgrade-rows"></div>
+        <div class="upgrade-collapsible" id="upgradeCollapsible">
+          <div class="upgrade-box">
+            <div class="upgrade-head"><span>车库改装 UPGRADES</span><small id="upgradeSummary">LV 0 / 20</small></div>
+            <div id="upgradeRows" class="upgrade-rows"></div>
+          </div>
         </div>
       </div>
     </div>
+
     <div class="garage-strip" id="garageStrip">
-      <button class="car-chip selected" data-car="ae86"><b>AE86</b><small>轻巧甩尾</small></button>
-      <button class="car-chip" data-car="rx7"><b>RX-7</b><small>高转转子</small></button>
-      <button class="car-chip" data-car="nissan-z"><b>NISSAN Z</b><small>均衡爆发</small></button>
-      <button class="car-chip" data-car="model3"><b>MODEL 3</b><small>电驱瞬扭</small></button>
-      <button class="car-chip" data-car="maybach"><b>MAYBACH</b><small>厚重 V12</small></button>
-      <button class="car-chip" data-car="c63-dtm"><b>C63 DTM</b><small>赛用切弯</small></button>
+      <button class="car-chip selected jelly-btn" data-car="ae86" type="button"><b>AE86</b><small>轻巧甩尾</small></button>
+      <button class="car-chip jelly-btn" data-car="rx7" type="button"><b>RX-7</b><small>高转转子</small></button>
+      <button class="car-chip jelly-btn" data-car="nissan-z" type="button"><b>NISSAN Z</b><small>均衡爆发</small></button>
+      <button class="car-chip jelly-btn" data-car="model3" type="button"><b>MODEL 3</b><small>电驱瞬扭</small></button>
+      <button class="car-chip jelly-btn" data-car="maybach" type="button"><b>MAYBACH</b><small>厚重 V12</small></button>
+      <button class="car-chip jelly-btn" data-car="c63-dtm" type="button"><b>C63 DTM</b><small>赛用切弯</small></button>
     </div>
   </div>
 </div>
 
-<div id="result" class="overlay hidden"><div class="result-content"><div class="overline">CIRCUIT COMPLETE</div><div id="newRecordBadge" class="new-record hidden">NEW RECORD // 刷新最佳单圈</div><div id="earnedCreditsBadge" class="earned-credits">+0 CR 改装金币</div><div class="result-grade" id="resultGrade">A</div><h2 id="resultTitle">雨夜传说</h2><p id="resultSub"></p><div class="result-stats"><div><small>TOTAL TIME</small><b id="finalTime">0:00.00</b></div><div><small>BEST LAP</small><b id="finalBestLap">--:--.--</b></div><div><small>DRIFT SCORE</small><b id="finalScore">0</b></div><div><small>BEST COMBO</small><b id="finalCombo">0</b></div></div><div id="lapSplits" class="lap-splits"></div><button id="restart" class="primary">再次出发 <span>RUN AGAIN ↗</span></button><button id="challengeRecAiBtn" class="primary challenge-btn hidden">立即去人机对战挑战刚录制的 AI <span>VS MY AI ↗</span></button><div style="display:flex;justify-content:center;gap:18px"><button id="copyGhostBtn" class="text-button">复制 Ghost 分享链接</button><button id="backMenu" class="text-button">返回车库</button></div></div></div>
-<div id="pauseScreen" class="overlay hidden"><div class="result-content"><div class="overline">RUN PAUSED</div><h2>雨还在下。</h2><button id="resume" class="primary">继续驾驶 <span>RESUME ↗</span></button><button id="pauseMenu" class="text-button">返回车库</button></div></div>
+<!-- 侧边抽屉共享遮罩 -->
+<div id="drawerBackdrop" class="drawer-backdrop" aria-hidden="true"></div>
+
+<!-- 独立设置抽屉（收拢全部低频画面/玩法/音频/残影选项） -->
+<aside id="settingsDrawer" class="side-drawer" aria-hidden="true" aria-label="游戏设置">
+  <div class="drawer-head">
+    <div><span class="drawer-kicker">PREFERENCES</span><h3>设置中心</h3></div>
+    <button class="icon-close-btn jelly-btn" data-close-drawer type="button" aria-label="关闭设置">✕</button>
+  </div>
+  <div class="drawer-body">
+    <div class="drawer-section">
+      <div class="drawer-sec-title">画面与体感</div>
+      <div class="drawer-grid">
+        <button class="chip selected jelly-btn" data-quality="high" type="button">高画质</button>
+        <button class="chip jelly-btn" data-quality="low" type="button">低画质(稳帧)</button>
+      </div>
+      <div class="drawer-stack">
+        <button class="setting-row-btn jelly-btn" id="motionToggle" type="button">减弱震动: 关</button>
+      </div>
+    </div>
+
+    <div class="drawer-section">
+      <div class="drawer-sec-title">驾驶与玩法</div>
+      <div class="drawer-stack">
+        <button class="setting-row-btn selected jelly-btn" id="steerModeToggle" type="button">操控: 轻盈街机</button>
+        <button class="setting-row-btn selected jelly-btn" id="bgmMenuToggle" type="button">BGM: 开</button>
+        <button class="setting-row-btn selected jelly-btn" id="racingLineToggle" type="button">走线引导: 开</button>
+        <button class="setting-row-btn selected jelly-btn" id="gimmickToggle" type="button">车型机制: 开</button>
+        <button class="setting-row-btn jelly-btn" id="rhythmToggle" type="button">卡拍漂移: 关</button>
+      </div>
+    </div>
+
+    <div class="drawer-section">
+      <div class="drawer-sec-title">残影挑战 GHOST</div>
+      <p id="ghostStatusText" class="drawer-note">尚未载入外部残影挑战码</p>
+      <div class="drawer-grid">
+        <button class="chip jelly-btn" id="importGhostBtn" type="button">导入残影码</button>
+        <button class="chip hidden jelly-btn" id="clearGhostBtn" type="button">清除残影</button>
+      </div>
+    </div>
+  </div>
+</aside>
+
+<!-- 独立亲录 AI 管理抽屉（指定车神基准 + 录制/导入/导出/清空） -->
+<aside id="recorderDrawer" class="side-drawer" aria-hidden="true" aria-label="亲录AI管理">
+  <div class="drawer-head">
+    <div><span class="drawer-kicker">ACE AI TELEMETRY</span><h3>亲录 AI 管理</h3></div>
+    <button class="icon-close-btn jelly-btn" data-close-drawer type="button" aria-label="关闭亲录管理">✕</button>
+  </div>
+  <div class="drawer-body">
+    <div class="drawer-section">
+      <div class="drawer-sec-title">当前赛道 <em id="recDrawerMapBadge" class="sec-pill">秋名山环线</em></div>
+      <div id="recAceBanner" class="ace-info-box">
+        <b>车神 AI 基准状态</b>
+        <p id="recAceBannerText">当前无亲录数据，使用默认车神</p>
+      </div>
+      <button id="goRecordAiBtn" class="primary drawer-cta jelly-btn" type="button">开始录制本图 1 圈 AI <span>REC ↗</span></button>
+    </div>
+
+    <div class="drawer-section">
+      <div class="drawer-sec-title">已保存跑圈（点击可设为「车神」基准）</div>
+      <div id="recordedAiSlots" class="rec-ai-list"></div>
+    </div>
+
+    <div class="drawer-section">
+      <div class="drawer-sec-title">数据迁移与维护</div>
+      <div class="drawer-grid three">
+        <button class="chip jelly-btn" id="exportAiBtn" type="button">导出 JSON</button>
+        <button class="chip jelly-btn" id="importAiBtn" type="button">导入 JSON</button>
+        <button class="chip danger-chip jelly-btn" id="clearAiBtn" type="button">清空本图</button>
+      </div>
+    </div>
+  </div>
+</aside>
+
+<div id="result" class="overlay"><div class="result-content"><div class="overline">CIRCUIT COMPLETE</div><div id="newRecordBadge" class="new-record hidden">NEW RECORD // 刷新最佳单圈</div><div id="earnedCreditsBadge" class="earned-credits">+0 CR 改装金币</div><div class="result-grade" id="resultGrade">A</div><h2 id="resultTitle">雨夜传说</h2><p id="resultSub"></p><div class="result-stats"><div><small>TOTAL TIME</small><b id="finalTime">0:00.00</b></div><div><small>BEST LAP</small><b id="finalBestLap">--:--.--</b></div><div><small>DRIFT SCORE</small><b id="finalScore">0</b></div><div><small>BEST COMBO</small><b id="finalCombo">0</b></div></div><div id="lapSplits" class="lap-splits"></div><button id="restart" class="primary jelly-btn" type="button">再次出发 <span>RUN AGAIN ↗</span></button><button id="challengeRecAiBtn" class="primary challenge-btn hidden jelly-btn" type="button">立即挑战车神（亲录 AI） <span>VS ACE ↗</span></button><div style="display:flex;justify-content:center;gap:18px"><button id="copyGhostBtn" class="text-button jelly-btn" type="button">复制 Ghost 分享链接</button><button id="backMenu" class="text-button jelly-btn" type="button">返回车库</button></div></div></div>
+<div id="pauseScreen" class="overlay"><div class="result-content"><div class="overline">RUN PAUSED</div><h2>雨还在下。</h2><button id="resume" class="primary jelly-btn" type="button">继续驾驶 <span>RESUME ↗</span></button><button id="pauseMenu" class="text-button jelly-btn" type="button">返回车库</button></div></div>
 <script type="module" src="/src/main.js"></script></body></html>

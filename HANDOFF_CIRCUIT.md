@@ -304,3 +304,44 @@ npm run preview
 | 秋名山新版静电前兆弧预警 | `docs/screenshots/round5_fix/lightning_warn_v2.png` |
 | 秋名山新版电影级分叉闪电首击 + 雷云爆闪 + 湿滑路面反光 | `docs/screenshots/round5_fix/lightning_strike_v2.png` |
 | 秋名山新版闪电三段回击频闪余电帧 | `docs/screenshots/round5_fix/lightning_strike_v2_alt.png` |
+
+
+---
+
+## Round 6：主界面彻底瘦身 + 果冻弹性动效 + 「车神」AI 绑定亲录跑圈基准
+
+### 一、界面瘦身与分层重构（`index.html`, `src/style.css`, `src/main.js`）
+- **主界面极简留白**：从原先左侧堆叠 8 排按钮彻底收拢为 4 块克制布局——顶栏（标题 + `★ 亲录 AI` / `⚙ 设置` 抽屉入口）、左下角（`AKINA 01` + 一行紧凑状态胶囊 + 车神基准状态副行 + 醒目「点火出发」大按钮）、右下角（简洁属性卡 + 一键果冻折叠/展开的 4 维车库改装区）、底部 6 车横向切换条。中央 3D 雨夜实车与黑白起跑格 100% 完整让出（桌面中央留白宽 `576px` × 高 `384px`；移动端上半屏留白 `387px` 整车完整入镜）。
+- **低频功能收进独立弹簧抽屉**：
+  - **快捷赛制浮条**（点击主屏状态胶囊从上方果冻弹开）：快速切换地图 / 模式 / 圈数 / 对手数量 / 难度。
+  - **设置抽屉（`#settingsDrawer`）**：收拢高/低画质、减弱震动、操控风格（街机/手动）、BGM 开关、走线引导、车型机制、卡拍漂移、外部 Ghost 残影码导入与清除。
+  - **亲录 AI 管理抽屉（`#recorderDrawer`）**：展示当前赛道亲录基准说明、一键发起 1 圈录制、所有已保存跑圈卡片（支持点击指定任意一条设为「车神」基准 + 单条删除）、导出 JSON、导入 JSON、清空当前地图。
+  - 移动端（`<= 750px`）抽屉自动切换为顺手的底部圆角弹性 Bottom Sheet（`max-height: 78vh`，含安全区内边距）。
+- **统一 GPU 果冻弹性过渡（仅 `transform` / `opacity`）**：
+  - 统一使用 `--spring-jelly: cubic-bezier(0.34, 1.56, 0.64, 1)`、`@keyframes jellyPop` 与 `.jelly-btn` 按下微压扁（Squash `scale(1.035, 0.90)`）松开过冲回弹；
+  - 覆盖设置/亲录抽屉展开收起、快捷赛制浮条、车库改装折叠、结算/暂停/复制弹窗、底部 6 车卡片、赛制与设置开关切换，以及点击「点火出发」时按钮果冻回弹 + 菜单四向弹性退场 + 3D 镜头阻尼弹簧推进切入赛道；自动尊重系统 `prefers-reduced-motion` 与内置减弱震动开关。
+
+### 二、「车神」AI 直接绑定玩家亲录跑圈基准（`src/aiRecorder.js`, `src/main.js`）
+- 新增 `getPreferredRecordedAi(mapId)` / `setPreferredRecordedAi(mapId, id)`：当选择「人机对战 → 车神 ★」时，直接读取玩家指定（或默认自动取本图最快单圈）的亲录跑圈作为核心基准。
+- **贴合真人跑法、拒绝生硬橡皮筋**：主车神 AI 1:1 复刻亲录的走线偏移、弯前刹车点、漂移角、氮气点火时机与目标圈速；多台车神 AI（2/3 AI）优先读取多条不同亲录，若仅 1 条则对第 2/3 台做自然发车相位错位（`+0.36s / +0.62s`）、柔和横向路线呼吸偏移（`±1.25m` 夹在护栏安全内）与极微弱 pace 浮动（`0.988 / 0.976` ± `0.6%`）并配防贴身重叠侧移，避免叠成鬼影。
+- **多圈平滑闭环**：`sampleRecordedAi` 补强跨起终点接缝（末帧 → 第 0 帧）连续插值，多圈衔接零跳变。
+- **优雅回退与清晰提示**：若当前地图暂无亲录数据，自动回退高水平默认车神智能 AI，并在主屏副行与亲录抽屉中明确提示「当前无亲录数据，使用默认车神」。
+
+### 三、实机自检结果（已实测通过）
+- `npm.cmd run build`：`17 modules transformed`，耗时 `1.17s`，0 报错。
+- 控制台报错：桌面端与移动端全流程 `0 error`。
+- 桌面端 `1280×720`：中央无遮挡留白 `576px × 384px`，`overflowX = 0`，设置抽屉 11 个按钮均无溢出，3 AI 车神实跑 `156~165 FPS` 全部 `recorded = true` 且纵横向自然错位。
+- 移动端 `390×844`：上半屏 3D 车身留白 `387px`，主界面 `stripBottom = 832 <= 844` 零滚动溢出；设置与亲录 Bottom Sheet 抽屉均完全在视口内零裁切。
+
+### 四、本轮实拍证据截图
+| 验收视图 | 路径 |
+| --- | --- |
+| 桌面端极简主界面（车身与起点 100% 完整无遮挡） | `docs/screenshots/ui_ace_upgrade/desktop_menu_clean.png` |
+| 桌面端快捷赛制浮条 + 无亲录车神默认回退提示 | `docs/screenshots/ui_ace_upgrade/desktop_quick_ace_fallback.png` |
+| 桌面端右侧车库改装折叠展开态 | `docs/screenshots/ui_ace_upgrade/desktop_garage_expanded.png` |
+| 桌面端独立设置中心抽屉 | `docs/screenshots/ui_ace_upgrade/desktop_settings_drawer.png` |
+| 桌面端独立亲录 AI 管理抽屉（含车神基准标识） | `docs/screenshots/ui_ace_upgrade/desktop_recorder_drawer.png` |
+| 桌面端 3 AI 车神（亲录基准）发车实跑（自然错位防叠影） | `docs/screenshots/ui_ace_upgrade/desktop_ace_race.png` |
+| 移动端 390×844 极简主界面（上半屏整车无遮挡 + 零溢出） | `docs/screenshots/ui_ace_upgrade/mobile_menu_clean.png` |
+| 移动端 390×844 设置中心 Bottom Sheet 抽屉 | `docs/screenshots/ui_ace_upgrade/mobile_settings_drawer.png` |
+| 移动端 390×844 亲录 AI 管理 Bottom Sheet 抽屉 | `docs/screenshots/ui_ace_upgrade/mobile_recorder_drawer.png` |
