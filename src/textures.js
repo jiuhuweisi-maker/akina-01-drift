@@ -654,3 +654,19 @@ export function createElevatedGantryTexture() {
   c.fillText('高架快速段 · 限速解除 · ↗ 表参道出口', 32, 118);
   return finalizeTex(canvas, { repeat: false, srgb: true, aniso: 4 });
 }
+
+/** 东京街道横向斑马线 + 停止线贴图（供赛博涩谷多处行人过街突发事件使用） */
+export function createZebraStripTexture() {
+  const { canvas, c } = makeCanvas(512, 256);
+  c.clearRect(0, 0, 512, 256);
+  // 前后醒目停止线
+  c.fillStyle = 'rgba(235,244,252,0.88)';
+  c.fillRect(10, 12, 492, 12);
+  c.fillRect(10, 232, 492, 12);
+  // 宽大高对比白色斑马线条纹
+  for (let x = 22; x < 490; x += 48) {
+    c.fillStyle = 'rgba(240,248,255,0.92)';
+    c.fillRect(x, 44, 28, 168);
+  }
+  return finalizeTex(canvas, { repeat: false, srgb: true, aniso: 4 });
+}

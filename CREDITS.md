@@ -23,3 +23,12 @@
 | Concrete Wall 008 (1K JPG) | `concrete_diff.jpg`, `concrete_rough.jpg`, `concrete_nor.jpg` | CC0 1.0 | https://polyhaven.com/a/concrete_wall_008 |
 | Shanghai Bund (压缩至 2048×1024 JPG) | `env_shibuya.jpg` | CC0 1.0 | https://polyhaven.com/a/shanghai_bund |
 | Narrow Moonlit Road (压缩至 2048×1024 JPG) | `env_akina.jpg` | CC0 1.0 | https://polyhaven.com/a/narrow_moonlit_road |
+
+## 突发事件角色模型（按需懒加载）
+
+存放于 `public/models/pedestrians/`，仅在赛博涩谷斑马线事件触发时按需加载：
+
+| 角色 | 本地文件 | 作者 | 许可证 | 来源 |
+| :--- | :--- | :--- | :--- | :--- |
+| Thanos（灭霸） | `public/models/pedestrians/thanos/scene.gltf` | connorsturgis | CC BY 4.0 | "Thanos" (https://sketchfab.com/3d-models/thanos-c055f1a591634ec49996c140669f2457) |
+| Minato Penguin（凑企鹅） | `public/models/pedestrians/minato-penguin.glb` | 本地原项目资产 | 本地提供 | 本地项目 `minato-penguin.glb` |

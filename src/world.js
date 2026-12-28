@@ -29,6 +29,7 @@ import {
   createApexMarkerTexture,
   createBrightTunnelWallTexture,
   createElevatedGantryTexture,
+  createZebraStripTexture,
 } from './textures.js';
 
 export const MAPS = {
@@ -996,6 +997,28 @@ function buildShibuyaCity(parent, lamps, concreteMat) {
   crossGroup.add(crossCars[0], crossCars[1]);
   parent.add(crossGroup);
 
+  // 赛博涩谷增设 3 处街道斑马线（商业街、表参道、青山大道）供灭霸/凑企鹅过马路突发事件使用
+  const zebraMat = new THREE.MeshBasicMaterial({ map: createZebraStripTexture(), transparent: true, depthWrite: false });
+  const extraZebraRatios = [0.055, 0.505, 0.905];
+  const crosswalks = [{ id: 0, s: crossS, label: '涩谷全向十字广场' }];
+  extraZebraRatios.forEach((ratio, idx) => {
+    const zs = ratio * len;
+    const zp = roadAt(zs, 'shibuya');
+    const zMesh = new THREE.Mesh(new THREE.PlaneGeometry(zp.roadHalf * 1.94, 7.2), zebraMat);
+    zMesh.position.set(zp.x, zp.y + 0.049, zp.z);
+    zMesh.rotation.set(-Math.PI / 2, 0, zp.heading);
+    parent.add(zMesh);
+    // 斑马线前 26m 铺设白色菱形行人预告标线
+    for (const laneOff of [-zp.roadHalf * 0.45, zp.roadHalf * 0.45]) {
+      const dp = roadPos(wrapS(zs - 26, len), laneOff, 0.045, 'shibuya');
+      const dMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.85, 4.4), diamondMat);
+      dMesh.position.copy(dp);
+      dMesh.rotation.set(-Math.PI / 2, 0, zp.heading);
+      parent.add(dMesh);
+    }
+    crosswalks.push({ id: idx + 1, s: zs, label: zp.zoneName });
+  });
+
   // 现代钢桁架人行天桥（仅地面段）
   const bridgeAccentCyan = new THREE.MeshBasicMaterial({ color: 0x4ae8ff, toneMapped: false });
   const bridgeAccentRed = new THREE.MeshBasicMaterial({ color: 0xff3b6e, toneMapped: false });
@@ -1078,7 +1101,7 @@ function buildShibuyaCity(parent, lamps, concreteMat) {
   });
   makeInstanced(parent, unitPlane, wetStreakMat, wetStreakMatrices, wetStreakColors);
 
-  return { signalLampMat, laserWall, crossCars, state: 'green', cycle: 0, crossS };
+  return { signalLampMat, laserWall, crossCars, state: 'green', cycle: 0, crossS, crosswalks };
 }
 
 function createMountainRidgeRing(parent, radius, baseY, minH, maxH, colorHex, seedOffset = 0) {
@@ -1639,6 +1662,9 @@ export function createWorld(scene, renderer, mapId = activeMapId, quality = 'hig
     findApexHit,
     findBoostPadHit,
     setRacingLineVisible: guides.setRacingLineVisible,
+    getCrosswalks() {
+      return signalCtrl?.crosswalks ? signalCtrl.crosswalks : [];
+    },
     getSignalState() {
       if (!signalCtrl) return { active: false, state: 'none', crossS: -1, remaining: 0 };
       const rem = signalCtrl.state === 'green' ? 5.5 - signalCtrl.cycle : signalCtrl.state === 'yellow' ? 7.0 - signalCtrl.cycle : 11.0 - signalCtrl.cycle;

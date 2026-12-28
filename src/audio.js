@@ -750,6 +750,90 @@ export class AudioEngine {
     });
   }
 
+  /** 跑图突发事件与改装升级音效（全部走暖声低通主总线，绝不刺耳破音） */
+  playEventSfx(kind = 'dodge') {
+    if (!this.ctx || !this.master) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+
+    if (kind === 'thunder' || kind === 'zap') {
+      // 深沉雨夜闷雷 + 柔和电弧震荡（绝无尖锐高频破音）
+      if (this.noiseBuffer) {
+        const src = ctx.createBufferSource();
+        src.buffer = this.noiseBuffer;
+        const lp = ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.setValueAtTime(kind === 'zap' ? 760 : 420, t);
+        lp.frequency.exponentialRampToValueAtTime(110, t + 1.15);
+        const ng = ctx.createGain();
+        ng.gain.setValueAtTime(0.001, t);
+        ng.gain.linearRampToValueAtTime(kind === 'zap' ? 0.42 : 0.34, t + 0.04);
+        ng.gain.exponentialRampToValueAtTime(0.001, t + 1.25);
+        src.connect(lp).connect(ng).connect(this.master);
+        src.start(t);
+        src.stop(t + 1.3);
+      }
+      const sub = ctx.createOscillator();
+      sub.type = 'sine';
+      sub.frequency.setValueAtTime(kind === 'zap' ? 115 : 74, t);
+      sub.frequency.exponentialRampToValueAtTime(28, t + 0.65);
+      const sg = ctx.createGain();
+      sg.gain.setValueAtTime(kind === 'zap' ? 0.36 : 0.28, t);
+      sg.gain.exponentialRampToValueAtTime(0.001, t + 0.7);
+      sub.connect(sg).connect(this.master);
+      sub.start(t);
+      sub.stop(t + 0.72);
+      return;
+    }
+
+    if (kind === 'thanosHit') {
+      // 灭霸稳如泰山厚重低频闷响
+      const osc = ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(110, t);
+      osc.frequency.exponentialRampToValueAtTime(32, t + 0.32);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.4, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.36);
+      osc.connect(g).connect(this.master);
+      osc.start(t);
+      osc.stop(t + 0.38);
+      return;
+    }
+
+    if (kind === 'penguinHit') {
+      // 凑企鹅俏皮弹飞双音滑音
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(520, t);
+      osc.frequency.exponentialRampToValueAtTime(860, t + 0.09);
+      osc.frequency.exponentialRampToValueAtTime(240, t + 0.28);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(0.18, t + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.3);
+      osc.connect(g).connect(this.master);
+      osc.start(t);
+      osc.stop(t + 0.32);
+      return;
+    }
+
+    // dodge / upgrade：清脆温暖三和弦提示音
+    const notes = kind === 'upgrade' ? [523.25, 659.25, 783.99, 1046.5] : [493.88, 659.25, 987.77];
+    notes.forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, t + i * 0.04);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, t + i * 0.04);
+      g.gain.linearRampToValueAtTime(0.11, t + i * 0.04 + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.001, t + i * 0.04 + 0.2);
+      osc.connect(g).connect(this.master);
+      osc.start(t + i * 0.04);
+      osc.stop(t + i * 0.04 + 0.22);
+    });
+  }
+
   suspend() {
     if (this.ctx && this.ctx.state === 'running') this.ctx.suspend().catch(() => {});
   }

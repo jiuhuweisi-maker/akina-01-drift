@@ -23,6 +23,19 @@ import {
 import { CARS, getCarSpec, AI_LIGHT_POOL, loadCarPrototype, createCarRig } from './cars.js';
 import { AudioEngine } from './audio.js';
 import { encodeGhost, decodeGhost, readGhostFromUrl, buildGhostShareUrl, sampleGhostFrame, createHologramGhostMesh } from './ghost.js';
+import {
+  UPGRADE_DEFS,
+  MAX_UPGRADE_LEVEL,
+  getCredits,
+  addCredits,
+  getCarUpgrades,
+  getUpgradeCost,
+  buyUpgrade,
+  getUpgradedCarStats,
+  getUpgradedPhysics,
+  getUpgradeSnapshot,
+} from './upgrades.js';
+import { createEventManager } from './events.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -80,6 +93,7 @@ effects.setQuality(quality);
 const ghostLine = createGhostLine(scene);
 const beatGates = createBeatGates(scene);
 const ghostMesh = createHologramGhostMesh(scene);
+const eventManager = createEventManager(scene);
 const audio = new AudioEngine();
 let rhythmMode = false;
 let overdriveTimer = 0;
@@ -194,18 +208,58 @@ function refreshMenuMeta() {
     pbEl.textContent = rec.bestLap > 0 ? `BEST LAP ${fmtLapTime(rec.bestLap)}` : 'BEST —';
   }
   const spec = getCarSpec(selectedCarId);
+  const stats = getUpgradedCarStats(spec);
   if ($('carTitle')) $('carTitle').textContent = spec.name;
   if ($('carTag')) $('carTag').textContent = spec.tag;
-  if ($('statSpeed')) $('statSpeed').style.width = `${spec.stats.speed}%`;
-  if ($('statDrift')) $('statDrift').style.width = `${spec.stats.drift}%`;
-  if ($('statGrip')) $('statGrip').style.width = `${spec.stats.grip}%`;
-  if ($('statBoost')) $('statBoost').style.width = `${spec.stats.boost}%`;
+  if ($('statSpeed')) $('statSpeed').style.width = `${stats.speed}%`;
+  if ($('statDrift')) $('statDrift').style.width = `${stats.drift}%`;
+  if ($('statGrip')) $('statGrip').style.width = `${stats.grip}%`;
+  if ($('statBoost')) $('statBoost').style.width = `${stats.boost}%`;
+  renderUpgradePanel();
+}
+
+function renderUpgradePanel() {
+  const credits = getCredits();
+  const upg = getCarUpgrades(selectedCarId);
+  const badge = $('creditsBadge');
+  if (badge) badge.textContent = `¥ ${credits.toLocaleString()} CR`;
+  const totalLv = upg.engine + upg.handling + upg.drift + upg.nitro;
+  const sumEl = $('upgradeSummary');
+  if (sumEl) sumEl.textContent = `LV ${totalLv} / ${MAX_UPGRADE_LEVEL * UPGRADE_DEFS.length}`;
+
+  const wrap = $('upgradeRows');
+  if (!wrap) return;
+  wrap.innerHTML = UPGRADE_DEFS.map((def) => {
+    const lv = upg[def.key] || 0;
+    const isMax = lv >= MAX_UPGRADE_LEVEL;
+    const cost = getUpgradeCost(lv);
+    const canBuy = !isMax && credits >= cost;
+    const pips = Array.from({ length: MAX_UPGRADE_LEVEL }, (_, i) => `<i class="${i < lv ? 'on' : ''}"></i>`).join('');
+    return `<div class="upg-row" title="${def.desc}"><span class="upg-name">${def.label}</span><div class="upg-pips">${pips}</div><button class="upg-btn" data-upg="${def.key}" ${canBuy ? '' : 'disabled'}>${isMax ? 'MAX' : `¥${cost}`}</button></div>`;
+  }).join('');
+
+  wrap.querySelectorAll('[data-upg]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const key = btn.dataset.upg;
+      const res = buyUpgrade(selectedCarId, key);
+      if (res.ok) {
+        audio.start();
+        audio.playEventSfx('upgrade');
+        const def = UPGRADE_DEFS.find((d) => d.key === key);
+        refreshMenuMeta();
+        notify(`UPGRADE  //  ${getCarSpec(selectedCarId).shortName} ${def?.label || key} Lv.${res.level}`, true);
+      } else if (res.reason === 'funds') {
+        notify(`金币不足  //  还差 ¥${res.cost - res.credits} CR`, true);
+      }
+    });
+  });
 }
 
 // 输入与车辆物理状态
 const keys = new Set();
 const touch = new Set();
 let autoGas = isTouch();
+let autoGasUserToggled = false;
 let s = 0;
 let offset = 0;
 let speed = 64;
@@ -235,6 +289,11 @@ let isBoosting = false;
 let isSlipstream = false;
 let inTunnelNow = false;
 let racingLineOn = true;
+let steerMode = 'arcade'; // 'arcade' 轻盈街机 | 'manual' 硬核手动
+let shockTimer = 0;
+let runCredits = 0;
+let activeEventBanner = null;
+let touchSteerHold = 0;
 let apexHits = 0;
 let padHits = 0;
 let overtakes = 0;
@@ -324,7 +383,7 @@ function addTrauma(amount) {
 function syncTouchControls() {
   const autoBtn = $('autoGasBtn');
   if (autoBtn) {
-    autoBtn.textContent = autoGas ? 'AUTO GAS: ON' : 'AUTO GAS: OFF';
+    autoBtn.textContent = autoGas ? 'AUTO: ON' : 'AUTO: OFF';
     autoBtn.classList.toggle('active', autoGas);
   }
   const mainBtn = $('touchMainBtn');
@@ -473,8 +532,14 @@ function reset() {
   apexHits = 0;
   padHits = 0;
   overtakes = 0;
+  shockTimer = 0;
+  runCredits = 0;
+  activeEventBanner = null;
+  touchSteerHold = 0;
   apexCooldowns.clear();
   padCooldowns.clear();
+  eventManager.reset(selectedMapId);
+  $('eventAlert')?.classList.remove('show');
   world.setRacingLineVisible?.(racingLineOn);
   lastDriftDir = 0;
   lastDriftEndTime = -10;
@@ -624,6 +689,17 @@ function showResult() {
       })
       .join('');
   }
+
+  // 发放完赛改装金币（基础完赛赏金 + 漂移分换算 + 局内事件/贴弯奖励）
+  const finishBonus = mode === 'race' ? (playerRank === 1 ? 260 : playerRank === 2 ? 180 : 120) : 140 * Math.max(1, lapTimes.length);
+  const scoreBonus = Math.round(score / 38);
+  const totalEarned = runCredits + finishBonus + scoreBonus;
+  const newBalance = addCredits(totalEarned);
+  const earnedEl = $('earnedCreditsBadge');
+  if (earnedEl) {
+    earnedEl.textContent = `+${totalEarned} CR 改装金币（余额 ¥${newBalance.toLocaleString()}）`;
+  }
+  refreshMenuMeta();
 }
 
 function pause() {
@@ -769,12 +845,13 @@ function updateAiRacers(dt) {
       ai.wasAhead = false;
       ai.overtakeCooldown = 4.5;
       overtakes += 1;
+      runCredits += 35;
       combo += 500 * multiplier;
       multiplier = Math.min(6, multiplier + 0.4);
       comboHold = Math.max(comboHold, 2.5);
       boostEnergy = Math.min(1, boostEnergy + 0.22);
       audio.playRewardChime('overtake');
-      notify(`OVERTAKE  //  超越 ${ai.name} +500`, true);
+      notify(`OVERTAKE  //  超越 ${ai.name} +500 / +35 CR`, true);
     } else if (!ai.wasAhead && ai.totalS > totalS + 4.0) {
       ai.wasAhead = true;
     }
@@ -809,7 +886,7 @@ function updatePhysics(dt, isSlowMo = false) {
   const trackLen = getTrackLength();
   const road = roadAt(s);
   const rh = road.roadHalf;
-  const ph = getCarSpec(selectedCarId).physics;
+  const ph = getUpgradedPhysics(getCarSpec(selectedCarId));
 
   const manualBrake = pressed('KeyS', 'ArrowDown', 'slow');
   const handbrake = pressed('Space', 'brake');
@@ -817,11 +894,21 @@ function updatePhysics(dt, isSlowMo = false) {
   const brake = isSlowMo ? 0 : manualBrake ? 1 : 0;
   const boost = !isSlowMo && pressed('ShiftLeft', 'ShiftRight', 'boost') && boostEnergy > 0.03;
   isBoosting = boost;
-  const input = isSlowMo ? 0 : (pressed('KeyD', 'ArrowRight', 'right') ? 1 : 0) - (pressed('KeyA', 'ArrowLeft', 'left') ? 1 : 0);
+  const rawInput = isSlowMo ? 0 : (pressed('KeyD', 'ArrowRight', 'right') ? 1 : 0) - (pressed('KeyA', 'ArrowLeft', 'left') ? 1 : 0);
 
-  // 干脆线性的转向阻尼：按下立即响应，松手迅速归零（绝不残留漂移输入）
-  steering = THREE.MathUtils.damp(steering, input, input !== 0 ? 12.0 : 16.5, dt);
-  if (input === 0 && Math.abs(steering) < 0.0025) steering = 0;
+  // 移动端短按柔化曲线（0~130ms 柔和起舵方便微调车道，按住即刻满舵；PC 端直接干脆满响应）
+  let input = rawInput;
+  if (rawInput !== 0 && (touch.has('left') || touch.has('right'))) {
+    touchSteerHold = Math.min(0.2, touchSteerHold + dt);
+    const ramp = THREE.MathUtils.clamp(0.55 + (touchSteerHold / 0.13) * 0.45, 0.55, 1.0);
+    input = rawInput * ramp;
+  } else {
+    touchSteerHold = 0;
+  }
+
+  // 轻盈干脆转向阻尼：点按立刻响应、松手瞬间归零（彻底告别发沉粘手）
+  steering = THREE.MathUtils.damp(steering, input, input !== 0 ? 19.5 : 24.5, dt);
+  if (rawInput === 0 && Math.abs(steering) < 0.0025) steering = 0;
 
   // 车型专属平衡机制
   let gimmickSpdMul = 1.0;
@@ -867,50 +954,53 @@ function updatePhysics(dt, isSlowMo = false) {
     }
   }
 
+  shockTimer = Math.max(0, shockTimer - dt);
+  const shockMul = shockTimer > 0 && !isSlowMo ? 0.68 : 1.0;
+
   turboBurstTimer = Math.max(0, turboBurstTimer - dt);
   const inTurboBurst = turboBurstTimer > 0 && !isSlowMo;
   const slipstreamBonus = isSlipstream && !isSlowMo ? 15 : 0;
-  const boostCeilingBonus = (boost ? 26 : inTurboBurst ? 20 * turboBurstPower : 0) + slipstreamBonus;
-  const maxSpdEff = ph.maxSpeed * (blindAttack ? 1.1 : 1.0) * gimmickSpdMul + boostCeilingBonus;
+  const boostCeilingBonus = (boost ? 28 : inTurboBurst ? 21 * turboBurstPower : 0) + slipstreamBonus;
+  const maxSpdEff = ph.maxSpeed * (blindAttack ? 1.1 : 1.0) * gimmickSpdMul * shockMul + boostCeilingBonus;
   const accel = (gas ? ph.accel : 1.8) + (isSlipstream && gas ? 12 : 0);
-  const boostAccel = (boost ? ph.boostAccel : 0) + (inTurboBurst ? ph.boostAccel * 0.78 * turboBurstPower : 0);
-  const driftDrag = isDrifting && gas ? 3.8 : 0;
-  speed += (accel + boostAccel - (speed * 0.08 + speed * speed * 0.00029) - (brake ? 56 : 0) - (handbrake ? 8.5 : 0) - driftDrag) * dt;
+  const boostAccel = (boost ? ph.boostAccel : 0) + (inTurboBurst ? ph.boostAccel * 0.8 * turboBurstPower : 0);
+  const driftDrag = isDrifting && gas ? 3.2 : 0;
+  speed += (accel + boostAccel - (speed * 0.078 + speed * speed * 0.00028) - (brake ? 58 : 0) - (handbrake ? 7.5 : 0) - driftDrag) * dt;
   speed = THREE.MathUtils.clamp(speed, 0, maxSpdEff);
 
   // =========================================================================
-  // 纯玩家主控双航向物理（yaw + velHeading）
-  // 零自动拐弯 / 零自动回正掰车头 / 零无输入离心甩偏：
-  // 1) 直道松手 steering === 0 → yawRate === 0，笔直稳定前进；
-  // 2) 入弯转向完全由按键线性决定；
-  // 3) 正常行驶高抓地指哪走哪；按手刹或高速满舵入弯拉出可控漂移角；
-  // 4) 反打救车丝滑控角，松手后速度航向平滑贴合玩家当前车头朝向。
+  // 轻盈跟手纯玩家主控双航向物理（yaw + velHeading）
+  // 1) 直道松手 steering === 0 → yawRate === 0，绝不自己乱转弯；
+  // 2) 大幅提轻满舵角速度（1.88~2.45 rad/s），高速弯道轻点方向也能丝滑切入；
+  // 3) 轻盈街机档按手刹锁在 ~28.6° 黄金易控漂移角，反打极宽容，松手 0.18s 瞬间稳直；
+  // 4) 改装系统（Handling / Drift / Engine / Nitro）真实生效。
   // =========================================================================
   let slip = wrapAngle(yaw - velHeading);
-  const isCounterSteer = Math.abs(slip) > 0.12 && steering * slip > 0.05;
+  const isCounterSteer = Math.abs(slip) > 0.11 && steering * slip > 0.05;
+  const isArcade = steerMode === 'arcade';
 
-  const speedSteerScale = THREE.MathUtils.clamp(speed / 28, 0.12, 1.0);
-  const highSpeedTaper = 1.0 / (1.0 + Math.max(0, speed - 115) * 0.004);
-  const carAgility = 1.18 + (ph.turnBase - 0.85) * 0.92;
-  const steerMul = handbrake ? 1.32 : isCounterSteer ? 0.84 : 1.0;
+  const speedSteerScale = THREE.MathUtils.clamp(speed / 22, 0.2, 1.0);
+  const highSpeedTaper = 1.0 / (1.0 + Math.max(0, speed - 138) * 0.0022);
+  const modeMul = isArcade ? 1.12 : 0.96;
+  const carAgility = (1.88 + (ph.turnBase - 0.85) * 1.15) * ph.agilityBonus * modeMul;
+  const steerMul = handbrake ? (isArcade ? 1.26 : 1.32) : isCounterSteer ? 0.9 : 1.0;
   const yawRate = -steering * carAgility * speedSteerScale * highSpeedTaper * steerMul;
 
   yaw = wrapAngle(yaw + yawRate * dt);
   slip = wrapAngle(yaw - velHeading);
 
-  // 后轮抓地力决定 velHeading 追随 yaw 的速率（不反掰 yaw！）
-  const gripBase = 9.2 + (ph.gripMul - 1.0) * 3.0;
-  const highSpeedSlide = !handbrake && speed > 105 && Math.abs(steering) > 0.72;
+  // 后轮抓地收敛速率：平时指哪走哪极其轻快，手刹/大舵拉出可控漂移角，松手秒稳
+  const gripBase = (isArcade ? 12.2 : 9.8) + (ph.gripMul - 1.0) * 3.4;
+  const highSpeedSlide = !handbrake && speed > 118 && Math.abs(steering) > 0.78;
   let gripRate = gripBase;
-  if (handbrake && speed > 36) {
-    gripRate = Math.max(1.85, 2.25 + (ph.gripMul - 1.0) * 1.2 - (ph.driftGain - 1.1) * 0.7);
+  if (handbrake && speed > 34) {
+    gripRate = Math.max(2.15, (isArcade ? 2.85 : 2.25) + (ph.gripMul - 1.0) * 1.1 - (ph.driftGain - 1.1) * 0.6);
   } else if (isCounterSteer) {
-    gripRate = 3.25;
+    gripRate = isArcade ? 4.4 : 3.4;
   } else if (highSpeedSlide) {
-    gripRate = Math.max(3.2, 4.5 - (ph.driftGain - 1.05) * 2.1);
+    gripRate = Math.max(4.0, (isArcade ? 5.6 : 4.6) - (ph.driftGain - 1.05) * 1.8);
   } else if (Math.abs(steering) < 0.08 && !handbrake) {
-    // 松手线性回正：velHeading 迅速贴齐玩家摆好的 yaw，车稳稳走直线
-    gripRate = 10.8;
+    gripRate = isArcade ? 13.8 : 11.2;
   }
 
   if (speed < 10) {
@@ -920,8 +1010,8 @@ function updatePhysics(dt, isSlowMo = false) {
   }
   slip = wrapAngle(yaw - velHeading);
 
-  // 软限最大侧滑角（~32°-38°），只约束打滑极限防止失控打转，绝不强抢车头方向
-  const maxSlip = handbrake ? 0.66 : 0.56;
+  // 轻盈街机档锁定 ~28.6° 黄金易控漂移角，绝不突然打转；硬核档开放至 ~38°
+  const maxSlip = isArcade ? (handbrake ? 0.50 : 0.42) : (handbrake ? 0.66 : 0.56);
   if (Math.abs(slip) > maxSlip) {
     velHeading = wrapAngle(yaw - Math.sign(slip) * maxSlip);
     slip = Math.sign(slip) * maxSlip;
@@ -1035,6 +1125,7 @@ function updatePhysics(dt, isSlowMo = false) {
     if (hitApex && !apexCooldowns.has(hitApex.id)) {
       apexCooldowns.set(hitApex.id, 3.2);
       apexHits += 1;
+      runCredits += 25;
       boostEnergy = Math.min(1, boostEnergy + 0.35);
       multiplier = Math.min(6, multiplier + 0.35);
       combo += 480 * multiplier;
@@ -1042,7 +1133,7 @@ function updatePhysics(dt, isSlowMo = false) {
       if (isDrifting) driftCharge = Math.min(1, driftCharge + 0.38);
       turboFovPunch = reduceMotion ? 0 : Math.max(turboFovPunch, 2.4);
       audio.playRewardChime('apex');
-      notify('PERFECT APEX  //  贴弯心 +35% 氮气', true);
+      notify('PERFECT APEX  //  贴弯心 +35% 氮气 +25 CR', true);
     }
   }
 
@@ -1056,6 +1147,7 @@ function updatePhysics(dt, isSlowMo = false) {
     if (hitPad && !padCooldowns.has(hitPad.id)) {
       padCooldowns.set(hitPad.id, 2.6);
       padHits += 1;
+      runCredits += 15;
       speed = Math.min(maxSpdEff + 22, speed + 20);
       boostEnergy = Math.min(1, boostEnergy + 0.22);
       turboBurstPower = Math.max(turboBurstPower, 0.95);
@@ -1066,7 +1158,7 @@ function updatePhysics(dt, isSlowMo = false) {
       comboHold = Math.max(comboHold, 2.4);
       addTrauma(0.1);
       audio.playRewardChime('pad');
-      notify('BOOST PAD  //  路段加速 +20 KM/H', true);
+      notify('BOOST PAD  //  路段加速 +20 KM/H +15 CR', true);
     }
   }
 
@@ -1077,7 +1169,7 @@ function updatePhysics(dt, isSlowMo = false) {
 
   if (drifting) {
     driftDuration += dt;
-    const chargeRate = (isGutter ? 0.92 : 0.72) * (1 + Math.min(0.65, angle / 36));
+    const chargeRate = (isGutter ? 0.92 : 0.72) * (1 + Math.min(0.65, angle / 36)) * ph.driftChargeMul;
     driftCharge = Math.min(1, driftCharge + chargeRate * dt);
 
     const dir = Math.sign(slip) || 1;
@@ -1119,10 +1211,10 @@ function updatePhysics(dt, isSlowMo = false) {
     // 玩法拧紧闭环 3：连续漂移蓄能 → 收漂回正出弯瞬间触发涡轮爆发（EXIT TURBO）
     if (driftDuration >= 0.34 && driftCharge >= 0.24 && speed > 50) {
       const tier = driftCharge >= 0.68 ? 2 : 1;
-      turboBurstPower = tier === 2 ? 1.2 : 0.85;
+      turboBurstPower = (tier === 2 ? 1.2 : 0.85) * ph.turboPowerMul;
       turboBurstTimer = tier === 2 ? 1.55 : 0.98;
-      speed = Math.min(maxSpdEff + 22, speed + (tier === 2 ? 22 : 14));
-      boostEnergy = Math.min(1, boostEnergy + (tier === 2 ? 0.26 : 0.16));
+      speed = Math.min(maxSpdEff + 24, speed + (tier === 2 ? 22 : 14) * ph.turboPowerMul);
+      boostEnergy = Math.min(1, boostEnergy + (tier === 2 ? 0.26 : 0.16) * ph.nitroRechargeMul);
       flameTime = Math.max(flameTime, tier === 2 ? 0.6 : 0.35);
       turboFovPunch = reduceMotion ? 0 : (tier === 2 ? 5.2 : 3.2);
       addTrauma(tier === 2 ? 0.18 : 0.09);
@@ -1138,8 +1230,9 @@ function updatePhysics(dt, isSlowMo = false) {
   overdriveTimer = Math.max(0, overdriveTimer - dt);
   isDrifting = drifting;
 
-  const recharge = (drifting ? (isGutter ? 0.26 : 0.18) : 0.036) + (isSlipstream ? 0.12 : 0);
-  if (!isSlowMo) boostEnergy = THREE.MathUtils.clamp(boostEnergy + (boost ? -0.22 : recharge) * dt, 0, 1);
+  const recharge = ((drifting ? (isGutter ? 0.26 : 0.18) : 0.038) + (isSlipstream ? 0.12 : 0)) * ph.nitroRechargeMul;
+  const nitroDrain = 0.22 * ph.nitroDrainMul;
+  if (!isSlowMo) boostEnergy = THREE.MathUtils.clamp(boostEnergy + (boost ? -nitroDrain : recharge) * dt, 0, 1);
 
   if (drifting) {
     const bonusMul = (isGutter ? 2.15 : isScraping ? 1.25 : 1.0) * (blindAttack ? 1.4 : 1.0) * gimmickDriftMul;
@@ -1374,7 +1467,8 @@ function updateHUD(angle = 0, gear = 1, drifting = false) {
     if (sig?.active && crossDist > -20 && crossDist < 140) {
       condEl.textContent = `SIGNAL: ${sig.state.toUpperCase()}`;
       condEl.className = sig.state === 'red' ? 'cond-blind' : sig.state === 'yellow' ? 'cond-scrape' : 'cond-gutter';
-    } else if (blindAttack) { condEl.textContent = 'BLIND ATTACK'; condEl.className = 'cond-blind'; }
+    } else if (shockTimer > 0) { condEl.textContent = 'SHOCKED // 短路'; condEl.className = 'cond-blind'; }
+    else if (blindAttack) { condEl.textContent = 'BLIND ATTACK'; condEl.className = 'cond-blind'; }
     else if (isSlipstream) { condEl.textContent = 'SLIPSTREAM +15'; condEl.className = 'cond-slip'; }
     else if (inTunnelNow) { condEl.textContent = 'TUNNEL SECTION'; condEl.className = 'cond-tunnel'; }
     else if (isGutter) { condEl.textContent = 'GUTTER HOOK'; condEl.className = 'cond-gutter'; }
@@ -1413,10 +1507,25 @@ function updateHUD(angle = 0, gear = 1, drifting = false) {
   const arrowTxt = cornerInfo.severity === 'straight' ? '↑' : cornerInfo.dir === 'L' ? (cornerInfo.severity === 'hairpin' ? '<<<' : '<<') : (cornerInfo.severity === 'hairpin' ? '>>>' : '>>');
   $('cornerName').textContent = `${arrowTxt} ${cornerInfo.callout}`;
 
+  // 突发事件预警条（优先级高于普通弯道提示，避免重叠）
+  const evEl = $('eventAlert');
+  if (evEl) {
+    const showEv = state === 'playing' && !!activeEventBanner;
+    evEl.classList.toggle('show', showEv);
+    evEl.classList.toggle('lightning', showEv && activeEventBanner.kind === 'lightning');
+    evEl.classList.toggle('thanos', showEv && activeEventBanner.kind === 'thanos');
+    evEl.classList.toggle('penguin', showEv && activeEventBanner.kind === 'penguin');
+    if (showEv) {
+      $('eventIcon').textContent = activeEventBanner.icon;
+      $('eventAlertTitle').textContent = activeEventBanner.title;
+      $('eventAlertSub').textContent = activeEventBanner.sub;
+    }
+  }
+
   // 前方中/急弯清晰入弯引导提示
   const alertEl = $('cornerAlert');
   if (alertEl) {
-    const showAlert = state === 'playing' && (cornerInfo.severity === 'hairpin' || cornerInfo.severity === 'drift') && cornerInfo.peakDist >= 24 && cornerInfo.peakDist <= 155;
+    const showAlert = state === 'playing' && !activeEventBanner && (cornerInfo.severity === 'hairpin' || cornerInfo.severity === 'drift') && cornerInfo.peakDist >= 24 && cornerInfo.peakDist <= 155;
     alertEl.classList.toggle('show', showAlert);
     alertEl.classList.toggle('hairpin', cornerInfo.severity === 'hairpin');
     if (showAlert) {
@@ -1776,6 +1885,60 @@ function frame(now) {
   }
   updateCamera(dt, t, renderS, renderOffset, renderYaw);
   world.updateLights(renderS, dt, camera.position);
+
+  // 更新跑图突发事件（秋名山落雷 + 赛博涩谷斑马线灭霸/凑企鹅）
+  const evOut = eventManager.update(dt, {
+    mapId: selectedMapId,
+    s: renderS,
+    offset: renderOffset,
+    speed,
+    trackLen,
+    crosswalks: world.getCrosswalks ? world.getCrosswalks() : [],
+    playing: state === 'playing',
+  });
+  activeEventBanner = evOut.banner;
+  for (const ev of evOut.events) {
+    if (ev.type === 'lightning_hit') {
+      shockTimer = 1.25;
+      speed = Math.max(42, speed * 0.7);
+      addTrauma(0.5);
+      effects.spark(playerCar.root.position.clone().add(new THREE.Vector3(0, 0.8, 0)), null, 22, 1.5);
+      audio.playEventSfx('zap');
+      const fl = $('flashFx');
+      if (fl) { fl.classList.add('active'); requestAnimationFrame(() => requestAnimationFrame(() => fl.classList.remove('active'))); }
+      notify('LIGHTNING STRIKE  //  惨遭雷劈短路减速！', true);
+      bankCombo();
+    } else if (ev.type === 'lightning_dodge') {
+      combo += ev.score * multiplier;
+      comboHold = Math.max(comboHold, 2.5);
+      boostEnergy = Math.min(1, boostEnergy + ev.nitro);
+      runCredits += ev.credits;
+      audio.playEventSfx('thunder');
+      audio.playEventSfx('dodge');
+      notify(`THUNDER DODGE  //  极限避雷 +${ev.credits} CR`, true);
+    } else if (ev.type === 'lightning_ambient') {
+      audio.playEventSfx('thunder');
+      const fl = $('flashFx');
+      if (fl) { fl.classList.add('active'); requestAnimationFrame(() => requestAnimationFrame(() => fl.classList.remove('active'))); }
+    } else if (ev.type === 'ped_hit') {
+      const isThanos = ev.kind === 'thanos';
+      speed = Math.max(38, speed * (isThanos ? 0.56 : 0.78));
+      addTrauma(isThanos ? 0.55 : 0.3);
+      effects.spark(ev.pos.clone().add(new THREE.Vector3(0, 0.9, 0)), null, 14, 1.2);
+      audio.playEventSfx(isThanos ? 'thanosHit' : 'penguinHit');
+      notify(isThanos ? 'THANOS SNAP  //  撞上灭霸！稳如泰山' : 'PENGUIN BONK  //  撞飞凑企鹅！', true);
+      bankCombo();
+    } else if (ev.type === 'ped_dodge') {
+      combo += ev.score * multiplier;
+      multiplier = Math.min(6, multiplier + 0.35);
+      comboHold = Math.max(comboHold, 2.6);
+      boostEnergy = Math.min(1, boostEnergy + ev.nitro);
+      runCredits += ev.credits;
+      audio.playEventSfx('dodge');
+      notify(`CLOSE CALL  //  丝滑避让${ev.name} +${ev.credits} CR`, true);
+    }
+  }
+
   rain.update(dt, state === 'playing' ? speed : 28, state === 'playing' ? renderYaw : roadAt(renderS).heading, inTunnelNow);
   effects.update(dt);
 
@@ -1791,6 +1954,10 @@ function resize() {
   currentDpr = Math.min(currentDpr, targetDpr);
   renderer.setSize(innerWidth, innerHeight);
   renderer.setPixelRatio(currentDpr);
+  if (isTouch() && !autoGasUserToggled) {
+    autoGas = true;
+    syncTouchControls();
+  }
   if (state === 'playing') $('touch').classList.toggle('hidden', !isTouch());
 }
 
@@ -1809,7 +1976,47 @@ window.addEventListener('keydown', (e) => {
 window.addEventListener('keyup', (e) => keys.delete(e.code));
 window.addEventListener('blur', () => { keys.clear(); touch.clear(); if (state === 'playing') pause(); });
 
-for (const btn of document.querySelectorAll('[data-control]')) {
+// 左下双大转向舵垫：支持单拇指直接左右滑动无缝切方向，同时兼容单键直接点按
+const steerPad = $('steerPad');
+const leftSteerBtn = steerPad?.querySelector('[data-control="left"]');
+const rightSteerBtn = steerPad?.querySelector('[data-control="right"]');
+let activeSteerPointerId = null;
+function applySteerPadFromX(clientX) {
+  if (!steerPad) return;
+  const rect = steerPad.getBoundingClientRect();
+  const isLeft = clientX < rect.left + rect.width * 0.5;
+  touch.delete(isLeft ? 'right' : 'left');
+  touch.add(isLeft ? 'left' : 'right');
+  leftSteerBtn?.classList.toggle('pressed', isLeft);
+  rightSteerBtn?.classList.toggle('pressed', !isLeft);
+}
+function releaseSteerPad() {
+  activeSteerPointerId = null;
+  touch.delete('left');
+  touch.delete('right');
+  leftSteerBtn?.classList.remove('pressed');
+  rightSteerBtn?.classList.remove('pressed');
+}
+if (steerPad) {
+  steerPad.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    activeSteerPointerId = e.pointerId;
+    try { steerPad.setPointerCapture(e.pointerId); } catch {}
+    applySteerPadFromX(e.clientX);
+  });
+  steerPad.addEventListener('pointermove', (e) => {
+    if (activeSteerPointerId !== e.pointerId) return;
+    e.preventDefault();
+    applySteerPadFromX(e.clientX);
+  });
+  steerPad.addEventListener('pointerup', (e) => {
+    if (activeSteerPointerId === e.pointerId || activeSteerPointerId === null) releaseSteerPad();
+  });
+  steerPad.addEventListener('pointercancel', releaseSteerPad);
+  steerPad.addEventListener('lostpointercapture', releaseSteerPad);
+}
+
+for (const btn of document.querySelectorAll('#touch .touch-right-wrap [data-control]')) {
   btn.addEventListener('pointerdown', (e) => {
     e.preventDefault();
     try { btn.setPointerCapture(e.pointerId); } catch {}
@@ -1822,7 +2029,7 @@ for (const btn of document.querySelectorAll('[data-control]')) {
   btn.addEventListener('lostpointercapture', release);
 }
 
-$('autoGasBtn')?.addEventListener('click', (e) => { e.preventDefault(); autoGas = !autoGas; syncTouchControls(); });
+$('autoGasBtn')?.addEventListener('click', (e) => { e.preventDefault(); autoGasUserToggled = true; autoGas = !autoGas; syncTouchControls(); });
 $('lightBtn')?.addEventListener('click', (e) => { e.preventDefault(); toggleHeadlights(); });
 
 for (const btn of document.querySelectorAll('[data-map]')) {
@@ -1948,6 +2155,16 @@ $('importGhostBtn')?.addEventListener('click', () => {
   }
   notify(`已载入残影 (${g.car.toUpperCase()})`, true);
 });
+function toggleSteerMode() {
+  steerMode = steerMode === 'arcade' ? 'manual' : 'arcade';
+  const btn = $('steerModeToggle');
+  if (btn) {
+    btn.textContent = steerMode === 'arcade' ? '操控: 轻盈街机' : '操控: 硬核手动';
+    btn.classList.toggle('selected', steerMode === 'arcade');
+  }
+}
+$('steerModeToggle')?.addEventListener('click', toggleSteerMode);
+
 function toggleRacingLine() {
   racingLineOn = !racingLineOn;
   world.setRacingLineVisible?.(racingLineOn);
@@ -2027,6 +2244,12 @@ window.__AKINA__ = {
       overtakes,
       isSlipstream,
       racingLineOn,
+      steerMode,
+      shockTimer,
+      credits: getCredits(),
+      runCredits,
+      upgrades: getUpgradeSnapshot(selectedCarId),
+      events: eventManager.getStats(),
       audioDiag: audio.getDiagnostics(),
       aiSummary: aiRacers.map((a) => ({ id: a.id, name: a.name, s: Math.round(a.s), totalS: Math.round(a.totalS), gap: Math.round(a.totalS - totalS), speed: Math.round(a.speed), offset: Number(a.offset.toFixed(2)) })),
       fps,
@@ -2063,6 +2286,19 @@ window.__AKINA__ = {
   },
   testCopyFallback(sampleUrl = 'http://198.18.0.1:4173/?ghost=TEST_DEMO') {
     openCopyFallbackModal(sampleUrl, '非 HTTPS 兜底复制弹窗实测：');
+  },
+  buyUpgrade(carId = selectedCarId, statKey = 'engine') {
+    const res = buyUpgrade(carId, statKey);
+    refreshMenuMeta();
+    return res;
+  },
+  triggerEvent(kind = 'thanos') {
+    return eventManager.forceTrigger(kind, {
+      s,
+      offset,
+      trackLen: getTrackLength(),
+      crosswalks: world.getCrosswalks ? world.getCrosswalks() : [],
+    });
   },
   // 供自动化自检与实机定位截图使用
   setInput(code, down) {
