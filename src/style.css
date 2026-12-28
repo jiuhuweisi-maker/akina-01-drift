@@ -154,5 +154,5 @@ canvas{display:block}
   .combo{left:12px;bottom:136px}.combo>div:nth-child(2){font-size:34px}.combo-bar{width:124px}
   .speed{right:12px;bottom:132px;width:152px}.speed-line>span{font-size:64px}.speed-line b{font-size:12px}
   .control-hint{display:none}
-  .toast{font-size:17px}
+  .toast{top:30%;font-size:16px}
 }

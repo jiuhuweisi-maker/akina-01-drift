@@ -1664,7 +1664,12 @@ window.addEventListener('keyup', (e) => keys.delete(e.code));
 window.addEventListener('blur', () => { keys.clear(); touch.clear(); if (state === 'playing') pause(); });
 
 for (const btn of document.querySelectorAll('[data-control]')) {
-  btn.addEventListener('pointerdown', (e) => { e.preventDefault(); btn.setPointerCapture(e.pointerId); touch.add(btn.dataset.control); btn.classList.add('pressed'); });
+  btn.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    try { btn.setPointerCapture(e.pointerId); } catch {}
+    touch.add(btn.dataset.control);
+    btn.classList.add('pressed');
+  });
   const release = () => { touch.delete(btn.dataset.control); btn.classList.remove('pressed'); };
   btn.addEventListener('pointerup', release);
   btn.addEventListener('pointercancel', release);
