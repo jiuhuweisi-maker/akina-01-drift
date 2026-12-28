@@ -18,6 +18,7 @@ import {
   wrapS,
   signedTrackDelta,
   lookAheadCorner,
+  idealLineOffsetAt,
 } from './world.js';
 import { CARS, getCarSpec, AI_LIGHT_POOL, loadCarPrototype, createCarRig } from './cars.js';
 import { AudioEngine } from './audio.js';
@@ -128,9 +129,9 @@ function spawnAiRacers() {
     const cid = chosenIds[i];
     const spec = getCarSpec(cid);
     const rig = createCarRig(scene, { isAi: true, aiTint: tints[i % tints.length] });
-    const startTotalS = 14 + i * 10;
+    const startTotalS = 10 + i * 10;
     const startS = wrapS(startTotalS, trackLen);
-    const startOff = (i % 2 === 0 ? 1 : -1) * 2.4;
+    const startOff = (i % 2 === 0 ? 1 : -1) * 2.1;
     const ai = {
       id: i,
       carId: cid,
@@ -141,14 +142,16 @@ function spawnAiRacers() {
       lap: 1,
       offset: startOff,
       targetOffset: startOff,
-      speed: 74,
+      speed: 64,
       yaw: roadAt(startS).heading,
       lateral: 0,
       history: [],
       trailClock: 0,
-      skill: 0.94 + i * 0.045,
+      skill: 0.96 + i * 0.04,
       finished: false,
       finishTime: 0,
+      wasAhead: true,
+      overtakeCooldown: 0,
     };
     aiRacers.push(ai);
     loadCarPrototype(cid).then((proto) => {
@@ -207,7 +210,9 @@ let s = 0;
 let offset = 0;
 let speed = 64;
 let yaw = roadAt(0).heading;
+let velHeading = roadAt(0).heading;
 let lateral = 0;
+let slipAngleDeg = 0;
 let steering = 0;
 let boostEnergy = 1;
 let score = 0;
@@ -227,7 +232,14 @@ let isDrifting = false;
 let isGutter = false;
 let isScraping = false;
 let isBoosting = false;
+let isSlipstream = false;
 let inTunnelNow = false;
+let racingLineOn = true;
+let apexHits = 0;
+let padHits = 0;
+let overtakes = 0;
+const apexCooldowns = new Map();
+const padCooldowns = new Map();
 let lastDriftDir = 0;
 let lastDriftEndTime = -10;
 let transitionCooldown = 0;
@@ -297,9 +309,12 @@ function computeGearRpm(spd) {
   return { gear: g, rpm: THREE.MathUtils.clamp((spd - prev) / (max - prev), 0.14, 1) };
 }
 
+function wrapAngle(a) {
+  return THREE.MathUtils.euclideanModulo(a + Math.PI, Math.PI * 2) - Math.PI;
+}
+
 function lerpAngle(a, b, t) {
-  const diff = THREE.MathUtils.euclideanModulo(b - a + Math.PI, Math.PI * 2) - Math.PI;
-  return a + diff * t;
+  return a + wrapAngle(b - a) * t;
 }
 
 function addTrauma(amount) {
@@ -337,6 +352,7 @@ function rebuildWorld() {
   effects.clearSkids();
   const rec = records[selectedMapId];
   ghostLine.setPoints(mode === 'timeattack' && rec?.line?.length ? rec.line : null);
+  world.setRacingLineVisible?.(racingLineOn);
   beatGates.rebuild(selectedMapId);
   beatGates.setVisible(rhythmMode);
   totalS = 0;
@@ -344,6 +360,7 @@ function rebuildWorld() {
   s = 0;
   offset = 0;
   yaw = roadAt(s).heading;
+  velHeading = yaw;
   refreshMenuMeta();
 }
 
@@ -422,9 +439,11 @@ function reset() {
   prevOffset = offset;
   speed = 64;
   yaw = roadAt(s).heading;
+  velHeading = yaw;
   prevYaw = yaw;
   camHeading = yaw;
   lateral = 0;
+  slipAngleDeg = 0;
   steering = 0;
   boostEnergy = 1;
   score = 0;
@@ -449,7 +468,14 @@ function reset() {
   isGutter = false;
   isScraping = false;
   isBoosting = false;
+  isSlipstream = false;
   inTunnelNow = false;
+  apexHits = 0;
+  padHits = 0;
+  overtakes = 0;
+  apexCooldowns.clear();
+  padCooldowns.clear();
+  world.setRacingLineVisible?.(racingLineOn);
   lastDriftDir = 0;
   lastDriftEndTime = -10;
   transitionCooldown = 0;
@@ -681,45 +707,88 @@ function handleLapCompletion(trackLen) {
 }
 
 function updateAiRacers(dt) {
-  const rh = getRoadHalf();
   const trackLen = getTrackLength();
   const finishDist = trackLen * totalLaps;
+  const nearFinish = finishDist - totalS < 130;
   let aheadCount = 0;
+  let slipstreamFound = false;
 
   for (let i = 0; i < aiRacers.length; i++) {
     const ai = aiRacers[i];
-    const gap = ai.totalS - totalS; // >0 AI 领先
-    const rubber = THREE.MathUtils.clamp(-gap * 0.0018, -0.14, 0.16);
-    const road = roadAt(ai.s);
-    const aheadRoad = roadAt(ai.s + 45);
-    const kMax = Math.max(Math.abs(road.curvature), Math.abs(aheadRoad.curvature));
-    const cornerPenalty = Math.min(0.32, kMax * 16.5);
-    const targetSpd = (158 * ai.skill + rubber * 115) * (1 - cornerPenalty);
-    ai.speed = THREE.MathUtils.damp(ai.speed, THREE.MathUtils.clamp(targetSpd, 74, 228), 2.3, dt);
+    ai.overtakeCooldown = Math.max(0, ai.overtakeCooldown - dt);
+    const gap = ai.totalS - totalS; // >0 AI 领先玩家
 
-    const yieldDist = blindAttack ? 34 : 16;
-    if (Math.abs(gap) < yieldDist && (blindAttack ? gap > 0 : Math.abs(ai.offset - offset) < 2.6)) {
-      ai.targetOffset = offset >= 0 ? -Math.min(rh - 2.0, 3.8) : Math.min(rh - 2.0, 3.8);
+    // 紧凑有存在感的追逐节奏：发车运镜期间与玩家平齐起步，行驶中保持在 12~34m 视野缠斗带
+    let rubber = 0;
+    if (gap < -22 && !nearFinish) {
+      // 落后过多时柔和追近到后视镜范围（10~22m），持续给玩家压力
+      rubber = THREE.MathUtils.clamp((-gap - 18) * 0.011, 0, 0.36);
+    } else if (gap > 22) {
+      // 领先过远时温和收油，把领跑车稳在视野 14~34m 随时可吸尾流发起进攻
+      rubber = -THREE.MathUtils.clamp((gap - 18) * 0.012, 0, 0.32);
     } else {
-      // 贴内线切弯
-      const apexSide = Math.abs(aheadRoad.curvature) > 0.005 ? -Math.sign(aheadRoad.curvature) * (rh - 2.4) : Math.sin(elapsed * 0.55 + ai.id * 2) * 1.5;
-      ai.targetOffset = THREE.MathUtils.clamp(apexSide, -(rh - 2.0), rh - 2.0);
+      rubber = THREE.MathUtils.clamp(-gap * 0.0025, -0.06, 0.08);
     }
-    ai.offset = THREE.MathUtils.damp(ai.offset, ai.targetOffset, 2.5, dt);
+
+    const road = roadAt(ai.s);
+    const aheadRoad = roadAt(ai.s + 42);
+    const rh = road.roadHalf;
+    const kMax = Math.max(Math.abs(road.curvature), Math.abs(aheadRoad.curvature));
+    const cornerPenalty = Math.min(0.32, kMax * 15.5);
+    const playerAnchor = Math.max(92, Math.min(206, speed * 1.02 + 8));
+    const baseCruise = elapsed < 1.25
+      ? Math.max(66, speed + 4)
+      : THREE.MathUtils.lerp(152, playerAnchor, 0.56) * ai.skill;
+    const targetSpd = baseCruise * (1 + rubber) * (1 - cornerPenalty);
+    ai.speed = THREE.MathUtils.damp(ai.speed, THREE.MathUtils.clamp(targetSpd, 64, 232), 3.2, dt);
+
+    // 理想走线切弯心 + 贴近玩家时主动错开让出攻防线
+    const ideal = idealLineOffsetAt(ai.s + 16, selectedMapId);
+    const laneBias = (ai.id % 2 === 0 ? 1 : -1) * 0.85;
+    const yieldDist = blindAttack ? 34 : 15;
+    if (Math.abs(gap) < yieldDist && (blindAttack ? gap > 0 : Math.abs(ai.offset - offset) < 2.5)) {
+      const evadeSide = offset >= 0 ? -1 : 1;
+      ai.targetOffset = evadeSide * Math.min(rh - 1.9, 3.6);
+    } else {
+      ai.targetOffset = THREE.MathUtils.clamp(ideal + laneBias * 0.45, -(rh - 1.9), rh - 1.9);
+    }
+    ai.offset = THREE.MathUtils.damp(ai.offset, ai.targetOffset, 2.8, dt);
+
+    const prevAiS = ai.totalS;
     ai.totalS += (ai.speed / 3.6) * dt;
     ai.s = wrapS(ai.totalS, trackLen);
     ai.lap = Math.min(totalLaps, Math.floor(ai.totalS / trackLen) + 1);
 
+    // 检测尾流吸气（跟在 AI 后方 5~26m 且横向对齐）
+    if (gap > 5 && gap < 26 && Math.abs(offset - ai.offset) < 2.8 && speed > 75) {
+      slipstreamFound = true;
+    }
+
+    // 检测玩家干净超越 AI → 触发超车奖励与提示
+    if (ai.wasAhead && totalS > ai.totalS + 1.5 && ai.overtakeCooldown <= 0 && elapsed > 2.2) {
+      ai.wasAhead = false;
+      ai.overtakeCooldown = 4.5;
+      overtakes += 1;
+      combo += 500 * multiplier;
+      multiplier = Math.min(6, multiplier + 0.4);
+      comboHold = Math.max(comboHold, 2.5);
+      boostEnergy = Math.min(1, boostEnergy + 0.22);
+      audio.playRewardChime('overtake');
+      notify(`OVERTAKE  //  超越 ${ai.name} +500`, true);
+    } else if (!ai.wasAhead && ai.totalS > totalS + 4.0) {
+      ai.wasAhead = true;
+    }
+
     const p = roadAt(ai.s);
-    const driftBias = THREE.MathUtils.clamp(-road.curvature * 14, -0.36, 0.36);
-    ai.yaw = lerpAngle(ai.yaw, p.heading + driftBias, 1 - Math.exp(-5.2 * dt));
+    const driftBias = THREE.MathUtils.clamp(-road.curvature * 13.5, -0.34, 0.34);
+    ai.yaw = lerpAngle(ai.yaw, p.heading + driftBias, 1 - Math.exp(-5.4 * dt));
 
     ai.rig.root.position.set(p.x + p.rightX * ai.offset, p.y + 0.015, p.z + p.rightZ * ai.offset);
     ai.rig.root.rotation.y = ai.yaw;
     ai.rig.shell.rotation.z = THREE.MathUtils.damp(ai.rig.shell.rotation.z, -driftBias * 0.14, 5, dt);
-    ai.rig.updateWheels(ai.speed, driftBias * 1.4, dt);
+    ai.rig.updateWheels(ai.speed, driftBias * 1.35, dt);
     const aiDrifting = Math.abs(driftBias) > 0.12;
-    ai.rig.setLightState({ brake: cornerPenalty > 0.2, drift: aiDrifting, boost: false }, dt);
+    ai.rig.setLightState({ brake: cornerPenalty > 0.2, drift: aiDrifting, boost: rubber > 0.18 }, dt);
 
     ai.trailClock += dt;
     if (ai.trailClock > 0.035) {
@@ -727,17 +796,19 @@ function updateAiRacers(dt) {
       ai.history.unshift({ x: ai.rig.root.position.x, y: ai.rig.root.position.y + 0.72, z: ai.rig.root.position.z, heading: ai.yaw });
       if (ai.history.length > ai.rig.trailSegments + 1) ai.history.pop();
     }
-    ai.rig.updateTrails(ai.history, { visible: ai.speed > 55, drift: aiDrifting });
+    ai.rig.updateTrails(ai.history, { visible: ai.speed > 55, drift: aiDrifting, boost: rubber > 0.18 });
 
     if (ai.totalS > totalS) aheadCount++;
-    if (ai.totalS >= finishDist && !ai.finished) { ai.finished = true; ai.finishTime = elapsed; }
+    if (prevAiS < finishDist && ai.totalS >= finishDist && !ai.finished) { ai.finished = true; ai.finishTime = elapsed; }
   }
+  isSlipstream = slipstreamFound;
   playerRank = aheadCount + 1;
 }
 
 function updatePhysics(dt, isSlowMo = false) {
   const trackLen = getTrackLength();
-  const rh = getRoadHalf();
+  const road = roadAt(s);
+  const rh = road.roadHalf;
   const ph = getCarSpec(selectedCarId).physics;
 
   const manualBrake = pressed('KeyS', 'ArrowDown', 'slow');
@@ -748,17 +819,18 @@ function updatePhysics(dt, isSlowMo = false) {
   isBoosting = boost;
   const input = isSlowMo ? 0 : (pressed('KeyD', 'ArrowRight', 'right') ? 1 : 0) - (pressed('KeyA', 'ArrowLeft', 'left') ? 1 : 0);
 
-  // 丝滑响应的转向阻尼：入弯干脆，松手干净回中
-  steering = THREE.MathUtils.damp(steering, input, input !== 0 ? 10.5 : 13.0, dt);
+  // 干脆线性的转向阻尼：按下立即响应，松手迅速归零（绝不残留漂移输入）
+  steering = THREE.MathUtils.damp(steering, input, input !== 0 ? 12.0 : 16.5, dt);
+  if (input === 0 && Math.abs(steering) < 0.0025) steering = 0;
 
   // 车型专属平衡机制
   let gimmickSpdMul = 1.0;
   let gimmickDriftMul = 1.0;
   gimmickCooldown = Math.max(0, gimmickCooldown - dt);
   if (gimmickEnabled && !isSlowMo) {
-    const latG = Math.abs(lateral) / 6.5;
+    const latG = Math.abs(lateral) / 7.2;
     if (selectedCarId === 'ae86') {
-      const spill = (latG > 1.32 ? (latG - 1.32) * 12 : 0) + (brake ? 9 : 0);
+      const spill = (latG > 1.38 ? (latG - 1.38) * 11 : 0) + (brake ? 8.5 : 0);
       gimmickVal = THREE.MathUtils.clamp(gimmickVal - spill * dt, 0, 100);
       if (gimmickVal <= 0.1 && gimmickCooldown <= 0) {
         combo *= 0.85;
@@ -767,29 +839,29 @@ function updatePhysics(dt, isSlowMo = false) {
         notify('TOFU SPILLED  //  水洒了 -15% 连击', true);
       }
     } else if (selectedCarId === 'maybach') {
-      const wake = (latG > 1.12 ? (latG - 1.12) * 16 : 0) + (brake ? 11 : 0);
-      const calm = latG < 0.88 && !brake ? 4.0 : 0;
+      const wake = (latG > 1.18 ? (latG - 1.18) * 14 : 0) + (brake ? 10 : 0);
+      const calm = latG < 0.9 && !brake ? 4.2 : 0;
       gimmickVal = THREE.MathUtils.clamp(gimmickVal + (calm - wake) * dt, 0, 100);
       if (gimmickVal < 15 && gimmickCooldown <= 0) {
         gimmickCooldown = 3.2;
         notify('VIP AWAKE  //  老板皱眉了', true);
       }
     } else if (selectedCarId === 'model3') {
-      const drain = (boost ? 13 : 0) + (gas ? (speed / 225) * 3.5 : 0);
-      const regen = (!gas || brake || isDrifting) ? (brake ? 13 : isDrifting ? 11 : 5.5) : 0;
+      const drain = (boost ? 12.5 : 0) + (gas ? (speed / 225) * 3.2 : 0);
+      const regen = (!gas || brake || isDrifting) ? (brake ? 13 : isDrifting ? 11.5 : 5.5) : 0;
       gimmickVal = THREE.MathUtils.clamp(gimmickVal + (regen - drain) * dt, 0, 100);
-      if (gimmickVal < 12) gimmickSpdMul = 0.86;
+      if (gimmickVal < 12) gimmickSpdMul = 0.88;
     } else {
       turboVentTimer = Math.max(0, turboVentTimer - dt);
-      const heat = (boost ? 20 : 0) + (isDrifting ? 12 : 0) + (gas && speed > 115 ? 5.0 : 0);
-      const cool = (boost ? 0 : 9.5) + (turboVentTimer > 0 ? 28 : 0);
+      const heat = (boost ? 19 : 0) + (isDrifting ? 11 : 0) + (gas && speed > 118 ? 4.8 : 0);
+      const cool = (boost ? 0 : 9.8) + (turboVentTimer > 0 ? 28 : 0);
       gimmickVal = THREE.MathUtils.clamp(gimmickVal + (heat - cool) * dt, 0, 100);
       if (gimmickVal >= 98 && turboVentTimer <= 0) {
         turboVentTimer = 1.5;
-        audio.triggerBov(0.85);
+        audio.triggerBov(0.8);
         notify('TURBO OVERHEAT  //  泄压降温', true);
       }
-      if (gimmickVal >= 60 && gimmickVal <= 94 && turboVentTimer <= 0) {
+      if (gimmickVal >= 58 && gimmickVal <= 94 && turboVentTimer <= 0) {
         gimmickDriftMul = 1.25;
       }
     }
@@ -797,60 +869,72 @@ function updatePhysics(dt, isSlowMo = false) {
 
   turboBurstTimer = Math.max(0, turboBurstTimer - dt);
   const inTurboBurst = turboBurstTimer > 0 && !isSlowMo;
-  const boostCeilingBonus = boost ? 26 : inTurboBurst ? 18 * turboBurstPower : 0;
+  const slipstreamBonus = isSlipstream && !isSlowMo ? 15 : 0;
+  const boostCeilingBonus = (boost ? 26 : inTurboBurst ? 20 * turboBurstPower : 0) + slipstreamBonus;
   const maxSpdEff = ph.maxSpeed * (blindAttack ? 1.1 : 1.0) * gimmickSpdMul + boostCeilingBonus;
-  const accel = gas ? ph.accel : 2.2;
-  const boostAccel = (boost ? ph.boostAccel : 0) + (inTurboBurst ? ph.boostAccel * 0.72 * turboBurstPower : 0);
-  const driftDrag = isDrifting && gas ? 4.5 : 0;
-  speed += (accel + boostAccel - (speed * 0.082 + speed * speed * 0.0003) - (brake ? 54 : 0) - (handbrake ? 9.5 : 0) - driftDrag) * dt;
+  const accel = (gas ? ph.accel : 1.8) + (isSlipstream && gas ? 12 : 0);
+  const boostAccel = (boost ? ph.boostAccel : 0) + (inTurboBurst ? ph.boostAccel * 0.78 * turboBurstPower : 0);
+  const driftDrag = isDrifting && gas ? 3.8 : 0;
+  speed += (accel + boostAccel - (speed * 0.08 + speed * speed * 0.00029) - (brake ? 56 : 0) - (handbrake ? 8.5 : 0) - driftDrag) * dt;
   speed = THREE.MathUtils.clamp(speed, 0, maxSpdEff);
 
-  const road = roadAt(s);
-  const fwdMs = Math.max(3, speed / 3.6);
-  let difference = THREE.MathUtils.euclideanModulo(yaw - road.heading + Math.PI, Math.PI * 2) - Math.PI;
+  // =========================================================================
+  // 纯玩家主控双航向物理（yaw + velHeading）
+  // 零自动拐弯 / 零自动回正掰车头 / 零无输入离心甩偏：
+  // 1) 直道松手 steering === 0 → yawRate === 0，笔直稳定前进；
+  // 2) 入弯转向完全由按键线性决定；
+  // 3) 正常行驶高抓地指哪走哪；按手刹或高速满舵入弯拉出可控漂移角；
+  // 4) 反打救车丝滑控角，松手后速度航向平滑贴合玩家当前车头朝向。
+  // =========================================================================
+  let slip = wrapAngle(yaw - velHeading);
+  const isCounterSteer = Math.abs(slip) > 0.12 && steering * slip > 0.05;
 
-  // 识别起漂/反打救车：横向滑移方向与玩家转向输入相反即反打稳角
-  const slipDir = Math.sign(lateral);
-  const absLat = Math.abs(lateral);
-  const isCounterSteer = absLat > 2.6 && steering * slipDir > 0.1;
+  const speedSteerScale = THREE.MathUtils.clamp(speed / 28, 0.12, 1.0);
+  const highSpeedTaper = 1.0 / (1.0 + Math.max(0, speed - 115) * 0.004);
+  const carAgility = 1.18 + (ph.turnBase - 0.85) * 0.92;
+  const steerMul = handbrake ? 1.32 : isCounterSteer ? 0.84 : 1.0;
+  const yawRate = -steering * carAgility * speedSteerScale * highSpeedTaper * steerMul;
 
-  // 真实赛道曲率带动的过弯车身转向辅助 + 温和离心感（绝不生硬抽搐）
-  const curveFollow = road.curvature * fwdMs * (handbrake ? 0.52 : 0.78);
-  const steerGain = ph.turnBase + Math.min(180, speed) * ph.turnSpeedFactor;
-  const steerScale = handbrake ? ph.handbrakeTurnMul : isCounterSteer ? 0.74 : 1.0;
-  const turnForce = steering * steerGain * steerScale;
+  yaw = wrapAngle(yaw + yawRate * dt);
+  slip = wrapAngle(yaw - velHeading);
 
-  const alignRate = handbrake
-    ? ph.alignHandbrake
-    : isCounterSteer
-      ? ph.alignNormal * 0.56
-      : Math.abs(steering) < 0.08
-        ? ph.alignNormal * 1.32
-        : ph.alignNormal;
-
-  yaw += (curveFollow - turnForce - difference * alignRate) * dt;
-  difference = THREE.MathUtils.euclideanModulo(yaw - road.heading + Math.PI, Math.PI * 2) - Math.PI;
-
-  // 软限制最大漂移横滑角 ±0.82 rad (~47°)，防突然失控打转
-  const maxSlipYaw = 0.82;
-  if (Math.abs(difference) > maxSlipYaw) {
-    yaw = road.heading + Math.sign(difference) * maxSlipYaw;
-    difference = Math.sign(difference) * maxSlipYaw;
+  // 后轮抓地力决定 velHeading 追随 yaw 的速率（不反掰 yaw！）
+  const gripBase = 9.2 + (ph.gripMul - 1.0) * 3.0;
+  const highSpeedSlide = !handbrake && speed > 105 && Math.abs(steering) > 0.72;
+  let gripRate = gripBase;
+  if (handbrake && speed > 36) {
+    gripRate = Math.max(1.85, 2.25 + (ph.gripMul - 1.0) * 1.2 - (ph.driftGain - 1.1) * 0.7);
+  } else if (isCounterSteer) {
+    gripRate = 3.25;
+  } else if (highSpeedSlide) {
+    gripRate = Math.max(3.2, 4.5 - (ph.driftGain - 1.05) * 2.1);
+  } else if (Math.abs(steering) < 0.08 && !handbrake) {
+    // 松手线性回正：velHeading 迅速贴齐玩家摆好的 yaw，车稳稳走直线
+    gripRate = 10.8;
   }
 
-  const driftGain = ph.driftGain || 1.15;
-  const centrifugal = speed > 52 ? -road.curvature * fwdMs * fwdMs * 0.16 : 0;
-  const targetLateral = -Math.sin(difference) * fwdMs * (handbrake ? 1.34 * driftGain : 0.96 * driftGain) + centrifugal;
-  const latDamp = handbrake
-    ? ph.latDampHandbrake
-    : isCounterSteer
-      ? ph.latDampNormal * 0.72
-      : Math.abs(steering) < 0.08
-        ? ph.latDampNormal * 1.25
-        : ph.latDampNormal;
-  lateral = THREE.MathUtils.damp(lateral, THREE.MathUtils.clamp(targetLateral, -18, 18), latDamp, dt);
+  if (speed < 10) {
+    velHeading = yaw;
+  } else {
+    velHeading = lerpAngle(velHeading, yaw, 1 - Math.exp(-gripRate * dt));
+  }
+  slip = wrapAngle(yaw - velHeading);
 
-  // 排水渠挂轮
+  // 软限最大侧滑角（~32°-38°），只约束打滑极限防止失控打转，绝不强抢车头方向
+  const maxSlip = handbrake ? 0.66 : 0.56;
+  if (Math.abs(slip) > maxSlip) {
+    velHeading = wrapAngle(yaw - Math.sign(slip) * maxSlip);
+    slip = Math.sign(slip) * maxSlip;
+  }
+
+  const fwdMs = speed / 3.6;
+  const headingDelta = wrapAngle(velHeading - road.heading);
+  const vForward = Math.max(0, fwdMs * Math.cos(headingDelta));
+  const vRight = -fwdMs * Math.sin(headingDelta);
+  lateral = vRight;
+  slipAngleDeg = Math.abs(slip) * (180 / Math.PI);
+
+  // 排水渠挂轮（只给速度与连击奖励，绝不替玩家自动转弯！）
   const absOff = Math.abs(offset);
   const curvSign = Math.sign(road.ddx);
   const offSign = Math.sign(offset);
@@ -860,19 +944,19 @@ function updatePhysics(dt, isSlowMo = false) {
   isGutter = inGutterZone && (offSign * curvSign >= 0 || Math.abs(road.curvature) > 0.008);
 
   if (isGutter && !isSlowMo) {
-    lateral = THREE.MathUtils.damp(lateral, -offSign * 0.55, 2.5, dt);
-    speed = Math.min(maxSpdEff, speed + 4.2 * dt);
+    speed = Math.min(maxSpdEff, speed + 5.2 * dt);
     audio.updateGutter(0.95, speed);
-    addTrauma(dt * 0.18);
+    addTrauma(dt * 0.14);
   } else {
     audio.updateGutter(0, speed);
   }
 
-  // 沿闭环前进并更新圈数扇区
-  const forwardStep = Math.max(0, fwdMs * Math.max(0.52, Math.cos(difference * 0.85))) * dt;
+  // 沿闭环前进（含局部曲率弧长修正）并更新圈数扇区
+  const curvMetric = THREE.MathUtils.clamp(1 + offset * road.curvature, 0.58, 1.65);
+  const forwardStep = (vForward / curvMetric) * dt;
   totalS += forwardStep;
   s = wrapS(totalS, trackLen);
-  offset += lateral * dt;
+  offset += vRight * dt;
   inTunnelNow = isInTunnel(s);
 
   const lapProgress = s / trackLen;
@@ -881,64 +965,124 @@ function updatePhysics(dt, isSlowMo = false) {
   if (lapProgress >= 0.72 && lapProgress <= 0.94) sectorMask |= 4;
 
   const pNext = roadAt(s);
+  const nextRh = pNext.roadHalf;
   tangentDir.set(-Math.sin(pNext.heading), 0.1, -Math.cos(pNext.heading)).normalize();
 
+  // 护栏温和滑墙碰撞：只消除撞墙法向分量，绝不猛烈弹飞或乒乓球反弹！
   collisionCooldown = Math.max(0, collisionCooldown - dt);
   wallHitCooldown = Math.max(0, wallHitCooldown - dt);
   scrapeSparkTimer = Math.max(0, scrapeSparkTimer - dt);
   isScraping = false;
-  const wallLimit = rh - 0.78;
+  const wallLimit = nextRh - 0.85;
   if (Math.abs(offset) > wallLimit) {
     const side = Math.sign(offset);
-    const intoWall = lateral * side;
-    const sparkVel = wheelVel.set(tangentDir.x * Math.max(6, speed / 4.2) - side * pNext.rightX * 2.5, 1.6, tangentDir.z * Math.max(6, speed / 4.2) - side * pNext.rightZ * 2.5);
-    sparkOrigin.copy(roadPos(s, side * (rh + 0.15), 0.56));
+    const intoWall = vRight * side; // >0 说明朝护栏里撞
+    const sparkVel = wheelVel.set(
+      tangentDir.x * Math.max(6, speed / 4.2) - side * pNext.rightX * 1.4,
+      1.4,
+      tangentDir.z * Math.max(6, speed / 4.2) - side * pNext.rightZ * 1.4
+    );
+    sparkOrigin.copy(roadPos(s, side * (nextRh + 0.12), 0.56));
 
-    if (!isSlowMo && intoWall >= 4.8 && collisionCooldown <= 0) {
-      offset = side * (wallLimit - 0.34);
-      lateral = -side * Math.max(4.4, intoWall * 0.48);
-      yaw = lerpAngle(yaw, pNext.heading + side * 0.11, 0.78);
-      speed = Math.max(Math.min(speed, 58), speed * 0.72);
-      collisionCooldown = 0.58;
-      wallHitCooldown = 0.7;
+    // 紧贴墙面内侧 0.06m 停住，绝不弹向路中央
+    offset = side * (wallLimit - 0.06);
+
+    // 仅压平扎向墙外的偏角，顺墙滑行（不强行反向反弹）
+    const yawErr = wrapAngle(yaw - pNext.heading);
+    if (-yawErr * side > 0) {
+      yaw = wrapAngle(pNext.heading + side * 0.015);
+    }
+    const velErr = wrapAngle(velHeading - pNext.heading);
+    if (-velErr * side > 0) {
+      velHeading = wrapAngle(pNext.heading + side * 0.02);
+    }
+    lateral = 0;
+
+    if (!isSlowMo && intoWall >= 6.8 && collisionCooldown <= 0) {
+      speed = Math.max(Math.min(speed, 54), speed * 0.8);
+      collisionCooldown = 0.55;
+      wallHitCooldown = 0.65;
       driftCharge = 0;
       driftDuration = 0;
-      addTrauma(0.55);
-      effects.spark(sparkOrigin, sparkVel, 16, 1.35);
-      audio.playImpact(Math.min(1.15, intoWall / 7.5));
-      notify('GUARDRAIL  //  弹离减速', true);
+      addTrauma(0.3);
+      effects.spark(sparkOrigin, sparkVel, 12, 1.1);
+      audio.playImpact(Math.min(0.95, intoWall / 9.5));
+      notify('GUARDRAIL  //  护栏擦撞减速', true);
       if (gimmickEnabled && (selectedCarId === 'ae86' || selectedCarId === 'maybach')) {
-        gimmickVal = Math.max(0, gimmickVal - 20);
+        gimmickVal = Math.max(0, gimmickVal - 16);
       }
       bankCombo();
     } else {
       isScraping = !isSlowMo;
-      offset = side * (wallLimit - 0.12);
-      lateral = -side * Math.max(1.25, Math.abs(intoWall) * 0.32);
-      yaw = lerpAngle(yaw, pNext.heading + side * 0.05, Math.min(1, dt * 12));
-      speed *= 1 - dt * 0.22;
+      speed *= 1 - dt * 0.24;
       if (!isSlowMo && scrapeSparkTimer <= 0) {
-        scrapeSparkTimer = 0.045;
-        effects.spark(sparkOrigin, sparkVel, 4, 0.85);
-        audio.playScrape(Math.min(1, 0.35 + speed / 200));
-        addTrauma(0.06);
+        scrapeSparkTimer = 0.055;
+        effects.spark(sparkOrigin, sparkVel, 4, 0.8);
+        audio.playScrape(Math.min(0.9, 0.3 + speed / 210));
+        addTrauma(0.04);
       }
-      if (!isSlowMo && collisionCooldown <= 0) notify('WALL TAP  //  贴墙擦过 +35%');
+      if (!isSlowMo && collisionCooldown <= 0) notify('WALL SLIDE  //  贴墙滑过');
     }
   }
 
-  const angle = Math.abs(Math.atan2(lateral, fwdMs)) * (180 / Math.PI);
-  const drifting = !isSlowMo && angle > 6.5 && speed > 44 && (Math.abs(steering) > 0.1 || handbrake || Math.abs(difference) > 0.16);
+  // 玩法拧紧闭环 1：弯心 Apex 贴弯奖励（+35% 氮气 + 续满连击 + 漂移满蓄）
+  for (const [k, rem] of apexCooldowns) {
+    if (rem - dt <= 0) apexCooldowns.delete(k);
+    else apexCooldowns.set(k, rem - dt);
+  }
+  if (!isSlowMo && speed > 52 && world.findApexHit) {
+    const hitApex = world.findApexHit(s, offset);
+    if (hitApex && !apexCooldowns.has(hitApex.id)) {
+      apexCooldowns.set(hitApex.id, 3.2);
+      apexHits += 1;
+      boostEnergy = Math.min(1, boostEnergy + 0.35);
+      multiplier = Math.min(6, multiplier + 0.35);
+      combo += 480 * multiplier;
+      comboHold = 2.6;
+      if (isDrifting) driftCharge = Math.min(1, driftCharge + 0.38);
+      turboFovPunch = reduceMotion ? 0 : Math.max(turboFovPunch, 2.4);
+      audio.playRewardChime('apex');
+      notify('PERFECT APEX  //  贴弯心 +35% 氮气', true);
+    }
+  }
+
+  // 玩法拧紧闭环 2：路段 Boost Pad 加速带（速度激增 + 短时涡轮冲刺 + 续连击）
+  for (const [k, rem] of padCooldowns) {
+    if (rem - dt <= 0) padCooldowns.delete(k);
+    else padCooldowns.set(k, rem - dt);
+  }
+  if (!isSlowMo && world.findBoostPadHit) {
+    const hitPad = world.findBoostPadHit(s, offset);
+    if (hitPad && !padCooldowns.has(hitPad.id)) {
+      padCooldowns.set(hitPad.id, 2.6);
+      padHits += 1;
+      speed = Math.min(maxSpdEff + 22, speed + 20);
+      boostEnergy = Math.min(1, boostEnergy + 0.22);
+      turboBurstPower = Math.max(turboBurstPower, 0.95);
+      turboBurstTimer = Math.max(turboBurstTimer, 0.85);
+      flameTime = Math.max(flameTime, 0.42);
+      turboFovPunch = reduceMotion ? 0 : Math.max(turboFovPunch, 3.6);
+      combo += 320 * multiplier;
+      comboHold = Math.max(comboHold, 2.4);
+      addTrauma(0.1);
+      audio.playRewardChime('pad');
+      notify('BOOST PAD  //  路段加速 +20 KM/H', true);
+    }
+  }
+
+  // 漂移判定基于真实车头与速度夹角 slipAngleDeg（绝不误报！）
+  const angle = slipAngleDeg;
+  const drifting = !isSlowMo && angle > 7.5 && speed > 44;
   transitionCooldown = Math.max(0, transitionCooldown - dt);
 
   if (drifting) {
     driftDuration += dt;
-    const chargeRate = (isGutter ? 0.88 : 0.66) * (1 + Math.min(0.6, angle / 42));
+    const chargeRate = (isGutter ? 0.92 : 0.72) * (1 + Math.min(0.65, angle / 36));
     driftCharge = Math.min(1, driftCharge + chargeRate * dt);
 
-    const dir = Math.sign(lateral) || 1;
+    const dir = Math.sign(slip) || 1;
     let isTransition = false;
-    if (lastDriftDir !== 0 && dir !== lastDriftDir && elapsed - lastDriftEndTime <= 1.7 && angle > 9.5 && speed > 48 && transitionCooldown <= 0) {
+    if (lastDriftDir !== 0 && dir !== lastDriftDir && elapsed - lastDriftEndTime <= 1.8 && angle > 9.5 && speed > 48 && transitionCooldown <= 0) {
       isTransition = true;
       multiplier = Math.min(6, multiplier + 0.45);
       combo += 420 * multiplier;
@@ -972,16 +1116,16 @@ function updatePhysics(dt, isSlowMo = false) {
     lastDriftDir = dir;
     lastDriftEndTime = elapsed;
   } else if (wasDriftingPrev && !isSlowMo) {
-    // 核心正反馈闭环：连续漂移蓄能 → 干净回正出弯瞬间触发涡轮爆发（EXIT TURBO）
-    if (driftDuration >= 0.4 && driftCharge >= 0.26 && speed > 52) {
-      const tier = driftCharge >= 0.72 ? 2 : 1;
-      turboBurstPower = tier === 2 ? 1.18 : 0.82;
-      turboBurstTimer = tier === 2 ? 1.5 : 0.95;
-      speed = Math.min(maxSpdEff + 20, speed + (tier === 2 ? 22 : 13));
-      boostEnergy = Math.min(1, boostEnergy + (tier === 2 ? 0.26 : 0.15));
+    // 玩法拧紧闭环 3：连续漂移蓄能 → 收漂回正出弯瞬间触发涡轮爆发（EXIT TURBO）
+    if (driftDuration >= 0.34 && driftCharge >= 0.24 && speed > 50) {
+      const tier = driftCharge >= 0.68 ? 2 : 1;
+      turboBurstPower = tier === 2 ? 1.2 : 0.85;
+      turboBurstTimer = tier === 2 ? 1.55 : 0.98;
+      speed = Math.min(maxSpdEff + 22, speed + (tier === 2 ? 22 : 14));
+      boostEnergy = Math.min(1, boostEnergy + (tier === 2 ? 0.26 : 0.16));
       flameTime = Math.max(flameTime, tier === 2 ? 0.6 : 0.35);
       turboFovPunch = reduceMotion ? 0 : (tier === 2 ? 5.2 : 3.2);
-      addTrauma(tier === 2 ? 0.2 : 0.1);
+      addTrauma(tier === 2 ? 0.18 : 0.09);
       audio.playTurboSurge(tier);
       notify(tier === 2 ? 'MAX EXIT TURBO  //  满蓄出弯爆发!' : 'EXIT TURBO  //  出弯涡轮加速!', true);
     }
@@ -994,22 +1138,22 @@ function updatePhysics(dt, isSlowMo = false) {
   overdriveTimer = Math.max(0, overdriveTimer - dt);
   isDrifting = drifting;
 
-  const recharge = drifting ? (isGutter ? 0.24 : 0.16) : 0.032;
+  const recharge = (drifting ? (isGutter ? 0.26 : 0.18) : 0.036) + (isSlipstream ? 0.12 : 0);
   if (!isSlowMo) boostEnergy = THREE.MathUtils.clamp(boostEnergy + (boost ? -0.22 : recharge) * dt, 0, 1);
 
   if (drifting) {
-    const bonusMul = (isGutter ? 2.15 : isScraping ? 1.35 : 1.0) * (blindAttack ? 1.4 : 1.0) * gimmickDriftMul;
-    multiplier = Math.min(6, multiplier + dt * (isGutter ? 0.76 : 0.38) * (blindAttack ? 1.4 : 1.0));
-    combo += dt * (20 + angle * 5.6) * bonusMul * multiplier;
-    comboHold = 2.0;
+    const bonusMul = (isGutter ? 2.15 : isScraping ? 1.25 : 1.0) * (blindAttack ? 1.4 : 1.0) * gimmickDriftMul;
+    multiplier = Math.min(6, multiplier + dt * (isGutter ? 0.78 : 0.42) * (blindAttack ? 1.4 : 1.0));
+    combo += dt * (24 + angle * 6.2) * bonusMul * multiplier;
+    comboHold = 2.5;
     if (isGutter) {
       if (Math.random() < dt * 16) {
-        const gp = roadPos(s, offSign * (rh - 0.7), 0.14);
+        const gp = roadPos(s, offSign * (nextRh - 0.7), 0.14);
         wheelVel.set(tangentDir.x * 9, 1.4, tangentDir.z * 9);
         effects.spark(gp, wheelVel, 3, 0.75);
       }
       if (Math.random() < dt * 20) {
-        const sp = roadPos(s, offSign * (rh - 0.75), 0.18);
+        const sp = roadPos(s, offSign * (nextRh - 0.75), 0.18);
         wheelVel.set(-tangentDir.x * 4, 2.2, -tangentDir.z * 4);
         effects.smoke(sp, true, wheelVel);
       }
@@ -1027,7 +1171,7 @@ function updatePhysics(dt, isSlowMo = false) {
   lastGear = gear;
 
   const energizedBoost = boost || inTurboBurst;
-  if (energizedBoost) { flameTime = Math.max(flameTime, 0.14); addTrauma(dt * 0.1); }
+  if (energizedBoost) { flameTime = Math.max(flameTime, 0.14); addTrauma(dt * 0.08); }
   else if (!gas && speed > 68 && flameTime < 0.04 && !getCarSpec(selectedCarId).isEv) flameTime = 0.04;
 
   audio.update(speed, gas, drifting ? angle : 0, gear, energizedBoost, rpmNorm);
@@ -1041,7 +1185,7 @@ function updatePhysics(dt, isSlowMo = false) {
   const p = roadAt(s);
   playerCar.root.position.set(p.x + p.rightX * offset, p.y + 0.015, p.z + p.rightZ * offset);
   playerCar.root.rotation.y = yaw;
-  playerCar.shell.rotation.z = THREE.MathUtils.damp(playerCar.shell.rotation.z, -steering * ph.rollFactor - lateral * 0.01, 5.5, dt);
+  playerCar.shell.rotation.z = THREE.MathUtils.damp(playerCar.shell.rotation.z, -steering * ph.rollFactor - slip * 0.085, 6.0, dt);
   playerCar.shell.rotation.x = THREE.MathUtils.damp(playerCar.shell.rotation.x, brake ? -ph.pitchFactor : energizedBoost ? ph.pitchFactor * 0.95 : gas ? ph.pitchFactor * 0.45 : 0, 4.5, dt);
   playerCar.setLightState({ brake: brake > 0 || handbrake, drift: drifting, boost, turboBurst: inTurboBurst }, dt);
   playerCar.updateWheels(speed, steering, dt);
@@ -1231,10 +1375,11 @@ function updateHUD(angle = 0, gear = 1, drifting = false) {
       condEl.textContent = `SIGNAL: ${sig.state.toUpperCase()}`;
       condEl.className = sig.state === 'red' ? 'cond-blind' : sig.state === 'yellow' ? 'cond-scrape' : 'cond-gutter';
     } else if (blindAttack) { condEl.textContent = 'BLIND ATTACK'; condEl.className = 'cond-blind'; }
+    else if (isSlipstream) { condEl.textContent = 'SLIPSTREAM +15'; condEl.className = 'cond-slip'; }
     else if (inTunnelNow) { condEl.textContent = 'TUNNEL SECTION'; condEl.className = 'cond-tunnel'; }
     else if (isGutter) { condEl.textContent = 'GUTTER HOOK'; condEl.className = 'cond-gutter'; }
-    else if (isBoosting) { condEl.textContent = 'BOOST ACTIVE'; condEl.className = 'cond-boost'; }
-    else if (isScraping) { condEl.textContent = 'WALL SCRAPE'; condEl.className = 'cond-scrape'; }
+    else if (isBoosting || turboBurstTimer > 0) { condEl.textContent = turboBurstTimer > 0 ? 'EXIT TURBO' : 'BOOST ACTIVE'; condEl.className = 'cond-boost'; }
+    else if (isScraping) { condEl.textContent = 'WALL SLIDE'; condEl.className = 'cond-scrape'; }
     else { condEl.textContent = selectedMapId === 'shibuya' ? 'NEON ASPHALT' : 'WET ASPHALT'; condEl.className = ''; }
   }
 
@@ -1254,12 +1399,15 @@ function updateHUD(angle = 0, gear = 1, drifting = false) {
   $('comboPoints').textContent = String(Math.round(combo)).padStart(4, '0');
   $('multiplier').textContent = `×${multiplier.toFixed(1)}`;
   $('driftAngle').textContent = `DRIFT ANGLE ${String(Math.round(angle)).padStart(2, '0')}°`;
-  $('comboBar').style.width = `${Math.max(0, comboHold / 2.0) * 100}%`;
+  $('comboBar').style.width = `${Math.max(0, comboHold / 2.5) * 100}%`;
   $('combo').classList.toggle('active', drifting || comboHold > 0);
   if ($('driftRank')) {
     $('driftRank').textContent = combo >= 4500 ? 'LEGENDARY DRIFT' : combo >= 2000 ? 'APEX MASTER' : combo >= 750 ? 'SUPER DRIFT' : 'DRIFT CHAIN';
   }
-  $('exitChargeTag')?.classList.toggle('hidden', !(isDrifting && driftCharge >= 0.36));
+  $('exitChargeTag')?.classList.toggle('hidden', !(isDrifting && driftCharge >= 0.32));
+
+  const curRoad = roadAt(s);
+  if ($('zoneName')) $('zoneName').textContent = curRoad.zoneName || '主赛道';
 
   const cornerInfo = lookAheadCorner(s, selectedMapId);
   const arrowTxt = cornerInfo.severity === 'straight' ? '↑' : cornerInfo.dir === 'L' ? (cornerInfo.severity === 'hairpin' ? '<<<' : '<<') : (cornerInfo.severity === 'hairpin' ? '>>>' : '>>');
@@ -1462,15 +1610,12 @@ function updateCamera(dt, t, renderS, renderOffset, renderYaw) {
     return;
   }
 
-  const fwdSpd = Math.max(1.5, speed / 3.6);
-  const slipAngle = Math.atan2(lateral, fwdSpd);
-  const velHeading = road.heading - slipAngle * 0.28;
-  const targetHeading = lerpAngle(velHeading, renderYaw, 0.16);
-  camHeading = lerpAngle(camHeading, targetHeading, expAlpha(5.6, dt));
+  const targetHeading = lerpAngle(velHeading, renderYaw, 0.28);
+  camHeading = lerpAngle(camHeading, targetHeading, expAlpha(6.2, dt));
 
   const ahead = roadAt(renderS + 38);
-  const aheadDiff = THREE.MathUtils.euclideanModulo(ahead.heading - road.heading + Math.PI, Math.PI * 2) - Math.PI;
-  const curveShift = THREE.MathUtils.clamp(aheadDiff * 8.2, -3.2, 3.2);
+  const aheadDiff = wrapAngle(ahead.heading - road.heading);
+  const curveShift = THREE.MathUtils.clamp(aheadDiff * 5.2, -2.2, 2.2);
 
   const energized = isBoosting || turboBurstTimer > 0;
   const isNear = camMode === 'near';
@@ -1584,7 +1729,7 @@ function frame(now) {
     playerCar.root.rotation.y = renderYaw;
 
     if (state === 'playing') {
-      updateHUD(Math.abs(Math.atan2(lateral, Math.max(3, speed / 3.6))) * (180 / Math.PI), lastGear, isDrifting || comboHold > 0);
+      updateHUD(slipAngleDeg, lastGear, isDrifting || comboHold > 0);
     }
   } else if (state === 'finishing') {
     finishTimer -= realDt;
@@ -1654,6 +1799,7 @@ window.addEventListener('keydown', (e) => {
   if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'F3'].includes(e.code)) e.preventDefault();
   if (e.code === 'F3') { perfHudVisible = !perfHudVisible; $('perfHud')?.classList.toggle('hidden', !perfHudVisible); return; }
   if (e.code === 'KeyC') { cycleCamera(); return; }
+  if (e.code === 'KeyG') { toggleRacingLine(); return; }
   if (e.code === 'KeyL' && state === 'playing') { toggleHeadlights(); return; }
   if (e.code === 'KeyR' && (state === 'playing' || state === 'paused' || state === 'result')) { start(); return; }
   keys.add(e.code);
@@ -1802,6 +1948,17 @@ $('importGhostBtn')?.addEventListener('click', () => {
   }
   notify(`已载入残影 (${g.car.toUpperCase()})`, true);
 });
+function toggleRacingLine() {
+  racingLineOn = !racingLineOn;
+  world.setRacingLineVisible?.(racingLineOn);
+  const btn = $('racingLineToggle');
+  if (btn) {
+    btn.textContent = racingLineOn ? '走线引导: 开' : '走线引导: 关';
+    btn.classList.toggle('selected', racingLineOn);
+  }
+  if (state === 'playing') notify(racingLineOn ? 'RACING LINE  //  走线引导已开启' : 'RACING LINE  //  走线引导已关闭', true);
+}
+$('racingLineToggle')?.addEventListener('click', toggleRacingLine);
 $('gimmickToggle')?.addEventListener('click', () => {
   gimmickEnabled = !gimmickEnabled;
   const gt = $('gimmickToggle');
@@ -1859,6 +2016,19 @@ window.__AKINA__ = {
       inTunnel: inTunnelNow,
       elapsed,
       offset,
+      yaw,
+      velHeading,
+      slipAngleDeg,
+      zoneId: roadAt(s).zoneId,
+      zoneName: roadAt(s).zoneName,
+      roadHalf: roadAt(s).roadHalf,
+      apexHits,
+      padHits,
+      overtakes,
+      isSlipstream,
+      racingLineOn,
+      audioDiag: audio.getDiagnostics(),
+      aiSummary: aiRacers.map((a) => ({ id: a.id, name: a.name, s: Math.round(a.s), totalS: Math.round(a.totalS), gap: Math.round(a.totalS - totalS), speed: Math.round(a.speed), offset: Number(a.offset.toFixed(2)) })),
       fps,
       dpr: currentDpr,
       drawCalls: renderer.info.render.calls,
@@ -1868,6 +2038,28 @@ window.__AKINA__ = {
       wheelReport: playerCar.wheelReport,
       lastGhostCodeReady: !!lastGhostCode,
     };
+  },
+  inspectAudio(carId = selectedCarId) {
+    const spec = getCarSpec(carId);
+    audio.setCarProfile(spec.audioProfile);
+    audio.start();
+    audio.update(190, 1, 20, 4, true, 0.9);
+    const diag = audio.getDiagnostics();
+    const out = {
+      carId,
+      kind: diag.kind,
+      baseHz: diag.baseHz,
+      maxHz: diag.maxHz,
+      maxCutoffHz: diag.maxCutoffHz,
+      masterLpfHz: audio.masterWarmLpf?.frequency?.value ?? diag.masterLpfHz,
+      lastTargets: diag.lastTargets,
+      engineOscTypes: audio.engineOscs.map((o) => o.osc.type),
+      evSubType: audio.evOscSub?.type ?? null,
+      evHumType: audio.evOscHum?.type ?? null,
+      rollFilterHz: audio.rollFilter?.frequency?.value ?? null,
+    };
+    audio.setCarProfile(getCarSpec(selectedCarId).audioProfile);
+    return out;
   },
   testCopyFallback(sampleUrl = 'http://198.18.0.1:4173/?ghost=TEST_DEMO') {
     openCopyFallbackModal(sampleUrl, '非 HTTPS 兜底复制弹窗实测：');
@@ -1891,10 +2083,12 @@ window.__AKINA__ = {
     prevOffset = offset;
     speed = targetSpeed;
     const p = roadAt(s);
-    yaw = p.heading + yawDelta;
+    yaw = wrapAngle(p.heading + yawDelta);
+    velHeading = p.heading;
     prevYaw = yaw;
     camHeading = p.heading;
     lateral = -Math.sin(yawDelta) * (speed / 3.6);
+    slipAngleDeg = Math.abs(wrapAngle(yaw - velHeading)) * (180 / Math.PI);
     introTimer = 0;
   },
 };

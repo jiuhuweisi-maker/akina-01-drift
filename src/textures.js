@@ -562,3 +562,95 @@ export function createRetainingWallTexture() {
   }
   return finalizeTex(canvas, { repeat: true, srgb: true, aniso: 4 });
 }
+
+/** 路段加速带（Boost Pad）高辨识度前向三连发光箭头贴图 */
+export function createBoostPadTexture(accent = '#3ef2ff') {
+  const { canvas, c } = makeCanvas(256, 512);
+  c.clearRect(0, 0, 256, 512);
+  // 边缘微弱导轨边框
+  const grad = c.createLinearGradient(0, 0, 0, 512);
+  grad.addColorStop(0, 'rgba(62,242,255,0.0)');
+  grad.addColorStop(0.2, 'rgba(62,242,255,0.28)');
+  grad.addColorStop(0.8, 'rgba(62,242,255,0.28)');
+  grad.addColorStop(1, 'rgba(62,242,255,0.0)');
+  c.fillStyle = grad;
+  c.fillRect(18, 16, 12, 480);
+  c.fillRect(226, 16, 12, 480);
+
+  // 三枚醒目向上（前向）加速箭头
+  c.fillStyle = accent;
+  c.shadowColor = accent;
+  c.shadowBlur = 18;
+  for (const cy of [120, 256, 392]) {
+    c.beginPath();
+    c.moveTo(128, cy - 52);
+    c.lineTo(206, cy + 16);
+    c.lineTo(174, cy + 16);
+    c.lineTo(128, cy - 22);
+    c.lineTo(82, cy + 16);
+    c.lineTo(50, cy + 16);
+    c.closePath();
+    c.fill();
+  }
+  c.shadowBlur = 0;
+  return finalizeTex(canvas, { repeat: false, srgb: true, aniso: 4 });
+}
+
+/** 弯心 Apex 发光贴弯标靶贴图 */
+export function createApexMarkerTexture() {
+  const { canvas, c } = makeCanvas(128, 256);
+  c.clearRect(0, 0, 128, 256);
+  const g = c.createLinearGradient(0, 0, 128, 0);
+  g.addColorStop(0, 'rgba(72,255,204,0.85)');
+  g.addColorStop(0.45, 'rgba(72,255,204,0.45)');
+  g.addColorStop(1, 'rgba(72,255,204,0.0)');
+  c.fillStyle = g;
+  c.fillRect(8, 16, 112, 224);
+  // 醒目红白/青白赛道路肩切点条纹
+  for (let y = 20; y < 236; y += 36) {
+    c.fillStyle = y % 72 === 20 ? '#5affd2' : '#eefcff';
+    c.fillRect(10, y, 22, 24);
+  }
+  return finalizeTex(canvas, { repeat: false, srgb: true, aniso: 4 });
+}
+
+/** 明亮现代东京隧道内壁瓷砖贴图（白灰反光块 + 亮蓝安全腰线） */
+export function createBrightTunnelWallTexture() {
+  const { canvas, c } = makeCanvas(512, 256);
+  c.fillStyle = '#334050';
+  c.fillRect(0, 0, 512, 256);
+  // 瓷砖网格
+  c.strokeStyle = 'rgba(18,24,34,0.55)';
+  c.lineWidth = 2;
+  for (let y = 0; y < 256; y += 32) {
+    c.beginPath(); c.moveTo(0, y); c.lineTo(512, y); c.stroke();
+  }
+  for (let x = 0; x < 512; x += 64) {
+    c.beginPath(); c.moveTo(x, 0); c.lineTo(x, 256); c.stroke();
+  }
+  // 底部灰黑防撞护脚墙 + 中段冷白反光带 + 醒目冰蓝引导线
+  c.fillStyle = '#1b222d';
+  c.fillRect(0, 186, 512, 70);
+  c.fillStyle = '#9be8ff';
+  c.fillRect(0, 162, 512, 10);
+  c.fillStyle = 'rgba(220,240,255,0.22)';
+  c.fillRect(0, 26, 512, 128);
+  return finalizeTex(canvas, { repeat: true, srgb: true, aniso: 4 });
+}
+
+/** 高架快速路分段路牌贴图（首都高风格） */
+export function createElevatedGantryTexture() {
+  const { canvas, c } = makeCanvas(512, 160);
+  c.fillStyle = '#093c5e';
+  c.fillRect(0, 0, 512, 160);
+  c.strokeStyle = '#eef8ff';
+  c.lineWidth = 7;
+  c.strokeRect(8, 8, 496, 144);
+  c.fillStyle = '#ffffff';
+  c.font = '900 40px "Noto Sans SC", sans-serif';
+  c.fillText('C1 首都高速 // SKYWAY', 32, 64);
+  c.fillStyle = '#9be4ff';
+  c.font = '700 24px "Noto Sans SC", sans-serif';
+  c.fillText('高架快速段 · 限速解除 · ↗ 表参道出口', 32, 118);
+  return finalizeTex(canvas, { repeat: false, srgb: true, aniso: 4 });
+}

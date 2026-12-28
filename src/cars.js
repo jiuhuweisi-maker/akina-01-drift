@@ -126,7 +126,7 @@ export const CARS = [
     id: 'model3',
     name: 'Tesla Model 3',
     shortName: 'MODEL 3',
-    tag: '电驱瞬扭 · 静音电流啸叫',
+    tag: '电驱瞬扭 · 静谧低沉微嗡',
     url: '/models/model3.glb',
     targetLength: 4.72,
     yawOffset: 0,

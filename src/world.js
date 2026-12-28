@@ -7,6 +7,8 @@ import {
   signedTrackDelta,
   minDistanceToTrackXZ,
   lookAheadCorner,
+  isInRanges,
+  idealLineOffsetAt,
 } from './track.js';
 import {
   createNightEnvMap,
@@ -23,6 +25,10 @@ import {
   createChevronBoardTexture,
   createGuardrailTexture,
   createRetainingWallTexture,
+  createBoostPadTexture,
+  createApexMarkerTexture,
+  createBrightTunnelWallTexture,
+  createElevatedGantryTexture,
 } from './textures.js';
 
 export const MAPS = {
@@ -37,23 +43,33 @@ export function setActiveMap(mapId) {
 }
 export function getActiveMap() { return MAPS[activeMapId]; }
 export function getTrackLength(mapId = activeMapId) { return MAPS[mapId]?.trackLength ?? MAPS.akina.trackLength; }
-export function getRoadHalf(mapId = activeMapId) { return MAPS[mapId]?.roadHalf ?? MAPS.akina.roadHalf; }
+export function getRoadHalf(s = null, mapId = activeMapId) {
+  if (typeof s === 'number') return sampleTrackAt(s, mapId).roadHalf;
+  return MAPS[mapId]?.roadHalf ?? MAPS.akina.roadHalf;
+}
 export function getMinimapData(mapId = activeMapId) {
   const tr = MAPS[mapId] || MAPS.akina;
   return { points: tr.minimapPoints, bounds: tr.bounds, trackLength: tr.trackLength };
 }
-export { wrapS, signedTrackDelta, lookAheadCorner, minDistanceToTrackXZ };
+export { wrapS, signedTrackDelta, lookAheadCorner, minDistanceToTrackXZ, idealLineOffsetAt };
 
 export function isInTunnel(s, mapId = activeMapId) {
   const tr = MAPS[mapId] || MAPS.akina;
-  const ss = wrapS(s, tr.trackLength);
-  for (let i = 0; i < tr.tunnels.length; i++) {
-    if (ss >= tr.tunnels[i][0] && ss <= tr.tunnels[i][1]) return true;
-  }
-  return false;
+  return isInRanges(s, tr.tunnels, tr.trackLength);
 }
-
-export function isInCrossing(s, mapId = activeMapId, margin = 18) {
+export function isInBridge(s, mapId = activeMapId) {
+  const tr = MAPS[mapId] || MAPS.akina;
+  return isInRanges(s, tr.bridges, tr.trackLength);
+}
+export function isInElevated(s, mapId = activeMapId) {
+  const tr = MAPS[mapId] || MAPS.akina;
+  return isInRanges(s, tr.elevated, tr.trackLength);
+}
+export function isInOverlook(s, mapId = activeMapId) {
+  const tr = MAPS[mapId] || MAPS.akina;
+  return isInRanges(s, tr.overlooks, tr.trackLength);
+}
+export function isInCrossing(s, mapId = activeMapId, margin = 22) {
   const tr = MAPS[mapId] || MAPS.akina;
   if (tr.crossingS < 0) return false;
   return Math.abs(signedTrackDelta(s, tr.crossingS, tr.trackLength)) <= margin;
@@ -186,7 +202,6 @@ function createBeatGateTexture() {
   return tex;
 }
 
-/** 批量辅助：将矩阵列表高效写入单个 InstancedMesh */
 function makeInstanced(parent, geo, mat, matrices, colors = null) {
   if (!matrices.length) return null;
   const mesh = new THREE.InstancedMesh(geo, mat, matrices.length);
@@ -201,7 +216,6 @@ function makeInstanced(parent, geo, mat, matrices, colors = null) {
   return mesh;
 }
 
-/** 高对比雨夜湿滑柏油材质（深墨炭黑 + 真实 CC0 法线/粗糙度 + 动态雨水涟漪与水洼镜面） */
 function createAsphaltMaterial(renderer, isShibuya) {
   const maxAniso = renderer ? Math.min(4, renderer.capabilities.getMaxAnisotropy()) : 1;
   const diff = loadCachedTex('/textures/asphalt_diff.jpg', { isColor: true, repeatX: 2, repeatY: 1, maxAniso });
@@ -264,7 +278,7 @@ float fres = pow(max(0.0001, 1.0 - nDotV), 4.0);
 totalEmissiveRadiance += uTint * (fres * 0.62 + wetPuddleMask(vWetWorldPos.xz) * 0.18);`
       );
   };
-  mat.customProgramCacheKey = () => `akina-rain-asphalt-v3-${isShibuya ? 'shibuya' : 'akina'}`;
+  mat.customProgramCacheKey = () => `akina-rain-asphalt-v4-${isShibuya ? 'shibuya' : 'akina'}`;
   return mat;
 }
 
@@ -282,9 +296,13 @@ function createConcreteMaterial(renderer, tint = 0x76828e) {
   });
 }
 
-function roadRibbon(parent, side1, side2, mat, elevation = 0, step = 2.5, uvScaleX = 12.5, uvScaleY = 12, mapId = activeMapId) {
+/**
+ * 动态可变路宽闭环带状网格：
+ * rangeFn(p) 返回 [side1, side2]，支持按路段平滑变宽/收窄，首尾无缝闭合
+ */
+function roadRibbonVar(parent, rangeFn, mat, elevation = 0, step = 2.5, uvScaleX = 12.5, uvScaleY = 12, mapId = activeMapId, filterFn = null) {
   const len = MAPS[mapId].trackLength;
-  const segs = Math.max(64, Math.round(len / step));
+  const segs = Math.max(80, Math.round(len / step));
   const vRepeat = Math.max(1, Math.round(len / uvScaleY));
   const verts = [];
   const normals = [];
@@ -294,13 +312,14 @@ function roadRibbon(parent, side1, side2, mat, elevation = 0, step = 2.5, uvScal
   for (let i = 0; i <= segs; i++) {
     const s = i === segs ? 0 : (i / segs) * len;
     const p = roadAt(s, mapId);
+    const [s1, s2] = rangeFn(p);
     const vCoord = (i / segs) * vRepeat;
-    for (const side of [side1, side2]) {
+    for (const side of [s1, s2]) {
       verts.push(p.x + p.rightX * side, p.y + elevation, p.z + p.rightZ * side);
       normals.push(0, 1, 0);
-      uvs.push((side - side1) / uvScaleX, vCoord);
+      uvs.push((side - s1) / Math.max(0.5, uvScaleX), vCoord);
     }
-    if (i > 0) {
+    if (i > 0 && (!filterFn || filterFn(p))) {
       const n = verts.length / 3;
       indices.push(n - 4, n - 2, n - 3, n - 3, n - 2, n - 1);
     }
@@ -318,7 +337,7 @@ function roadRibbon(parent, side1, side2, mat, elevation = 0, step = 2.5, uvScal
 
 function createStartFinishGantry(parent, sPos, label, accent, mapId) {
   const p = roadAt(sPos, mapId);
-  const rh = MAPS[mapId].roadHalf;
+  const rh = p.roadHalf;
   const g = new THREE.Group();
   g.position.set(p.x, p.y, p.z);
   g.rotation.y = p.heading;
@@ -347,49 +366,90 @@ function createStartFinishGantry(parent, sPos, label, accent, mapId) {
   parent.add(g);
 }
 
+/** 分段主题隧道：赛博涩谷为明亮现代白瓷砖+双排冷白灯带，秋名山为暖橙混凝土穿山隧道 */
 function createTunnels(parent, lamps, mapId, concreteMat) {
-  const rh = MAPS[mapId].roadHalf;
   const isShibuya = mapId === 'shibuya';
-  const stripMat = new THREE.MeshBasicMaterial({ color: isShibuya ? 0x9ceeff : 0xffb866, toneMapped: false });
-  const sideStripMat = new THREE.MeshBasicMaterial({ color: isShibuya ? 0x38d8ff : 0xff9442, toneMapped: false });
-  const wallGeo = new THREE.BoxGeometry(1.0, 6.5, 5.4);
-  const roofGeo = new THREE.BoxGeometry((rh + 1.55) * 2, 0.88, 5.4);
-  const stripGeo = new THREE.BoxGeometry(3.6, 0.12, 0.45);
-  const sideStripGeo = new THREE.BoxGeometry(0.1, 0.14, 4.4);
+  const wallMat = isShibuya
+    ? new THREE.MeshStandardMaterial({
+        map: createBrightTunnelWallTexture(),
+        emissiveMap: createBrightTunnelWallTexture(),
+        emissive: 0x9ed8ff,
+        emissiveIntensity: 0.32,
+        roughness: 0.38,
+        metalness: 0.18,
+      })
+    : concreteMat;
+  const roofMat = isShibuya
+    ? new THREE.MeshStandardMaterial({ color: 0x263140, roughness: 0.55, metalness: 0.2 })
+    : concreteMat;
+  const stripMat = new THREE.MeshBasicMaterial({ color: isShibuya ? 0xe8fbff : 0xffbe6e, toneMapped: false });
+  const sideStripMat = new THREE.MeshBasicMaterial({ color: isShibuya ? 0x52e6ff : 0xff9842, toneMapped: false });
+  const wallGeo = new THREE.BoxGeometry(1.0, 6.6, 5.4);
+  const stripGeo = new THREE.BoxGeometry(isShibuya ? 2.4 : 3.4, 0.14, 2.8);
+  const sideStripGeo = new THREE.BoxGeometry(0.12, 0.18, 4.5);
+  const portalMat = new THREE.MeshStandardMaterial({ color: isShibuya ? 0x243448 : 0x3b444e, roughness: 0.65 });
+  const portalWarnMat = new THREE.MeshBasicMaterial({ color: isShibuya ? 0x5aeaff : 0xffb340, toneMapped: false });
   const dummy = new THREE.Object3D();
 
   for (const [start, end] of MAPS[mapId].tunnels) {
+    const midRh = roadAt((start + end) * 0.5, mapId).roadHalf;
+    const roofGeo = new THREE.BoxGeometry((midRh + 1.65) * 2, 0.9, 5.4);
     const segs = Math.ceil((end - start) / 5);
-    const walls = new THREE.InstancedMesh(wallGeo, concreteMat, segs * 2);
-    const roofs = new THREE.InstancedMesh(roofGeo, concreteMat, segs);
-    const strips = new THREE.InstancedMesh(stripGeo, stripMat, Math.ceil((end - start) / 10) + 1);
+    const walls = new THREE.InstancedMesh(wallGeo, wallMat, segs * 2);
+    const roofs = new THREE.InstancedMesh(roofGeo, roofMat, segs);
+    const strips = new THREE.InstancedMesh(stripGeo, stripMat, segs * (isShibuya ? 2 : 1));
     const sideStrips = new THREE.InstancedMesh(sideStripGeo, sideStripMat, segs * 2);
     let wi = 0, ri = 0, si = 0, li = 0;
 
+    // 隧道出入口醒目门头拱框
+    for (const edgeS of [start, end]) {
+      const ep = roadAt(edgeS, mapId);
+      const erh = ep.roadHalf;
+      const portal = new THREE.Group();
+      portal.position.set(ep.x, ep.y, ep.z);
+      portal.rotation.y = ep.heading;
+      box(portal, portalMat, (erh + 2.0) * 2, 1.5, 1.8, 0, 6.9, 0);
+      for (const side of [-1, 1]) box(portal, portalMat, 1.4, 7.6, 1.8, side * (erh + 1.35), 3.8, 0);
+      box(portal, portalWarnMat, (erh + 1.1) * 2, 0.22, 1.9, 0, 6.25, 0);
+      parent.add(portal);
+    }
+
     for (let s = start; s < end; s += 5) {
       const p = roadAt(s + 2.5, mapId);
+      const rh = p.roadHalf;
       for (const side of [-1, 1]) {
-        dummy.position.set(p.x + p.rightX * side * (rh + 1.1), p.y + 3.2, p.z + p.rightZ * side * (rh + 1.1));
+        dummy.position.set(p.x + p.rightX * side * (rh + 1.05), p.y + 3.25, p.z + p.rightZ * side * (rh + 1.05));
         dummy.rotation.set(0, p.heading, 0);
         dummy.scale.set(1, 1, 1);
         dummy.updateMatrix();
         walls.setMatrixAt(wi++, dummy.matrix);
 
-        dummy.position.set(p.x + p.rightX * side * (rh + 0.55), p.y + 1.85, p.z + p.rightZ * side * (rh + 0.55));
+        dummy.position.set(p.x + p.rightX * side * (rh + 0.5), p.y + 1.85, p.z + p.rightZ * side * (rh + 0.5));
         dummy.updateMatrix();
         sideStrips.setMatrixAt(li++, dummy.matrix);
       }
-      dummy.position.set(p.x, p.y + 6.45, p.z);
+      dummy.position.set(p.x, p.y + 6.5, p.z);
       dummy.rotation.set(0, p.heading, 0);
       dummy.updateMatrix();
       roofs.setMatrixAt(ri++, dummy.matrix);
 
-      if (Math.floor((s - start) / 5) % 2 === 0 && si < strips.count) {
+      if (isShibuya) {
+        // 明亮现代隧道：双排连续冷白荧光灯带
+        for (const lx of [-2.4, 2.4]) {
+          dummy.position.set(p.x + p.rightX * lx, p.y + 5.96, p.z + p.rightZ * lx);
+          dummy.rotation.set(0, p.heading, 0);
+          dummy.updateMatrix();
+          if (si < strips.count) strips.setMatrixAt(si++, dummy.matrix);
+        }
+        if (Math.floor((s - start) / 5) % 2 === 0) {
+          lamps.push({ s: wrapS(s + 2.5, MAPS[mapId].trackLength), point: new THREE.Vector3(p.x, p.y + 5.4, p.z), isTunnel: true, color: 0xd4f6ff });
+        }
+      } else if (Math.floor((s - start) / 5) % 2 === 0) {
         dummy.position.set(p.x, p.y + 5.96, p.z);
         dummy.rotation.set(0, p.heading, 0);
         dummy.updateMatrix();
-        strips.setMatrixAt(si++, dummy.matrix);
-        lamps.push({ s: wrapS(s + 2.5, MAPS[mapId].trackLength), point: new THREE.Vector3(p.x, p.y + 5.4, p.z), isTunnel: true, color: isShibuya ? 0x8ae8ff : 0xffaa55 });
+        if (si < strips.count) strips.setMatrixAt(si++, dummy.matrix);
+        lamps.push({ s: wrapS(s + 2.5, MAPS[mapId].trackLength), point: new THREE.Vector3(p.x, p.y + 5.4, p.z), isTunnel: true, color: 0xffaa55 });
       }
     }
     walls.count = wi; roofs.count = ri; strips.count = si; sideStrips.count = li;
@@ -398,18 +458,149 @@ function createTunnels(parent, lamps, mapId, concreteMat) {
   }
 }
 
+/** 动态贴地最佳走线 + 弯心 Apex 发光贴弯标靶 + 路段 Boost Pads 加速带 */
+function buildGameplayGuides(parent, mapId) {
+  const tr = MAPS[mapId];
+  const len = tr.trackLength;
+  const guideGroup = new THREE.Group();
+  parent.add(guideGroup);
+
+  // 1. 动态最佳走线（直道极淡冷青 -> 入弯刹车转暖琥珀 -> 弯心转高亮青绿）
+  const segs = 320;
+  const verts = [];
+  const colors = [];
+  const indices = [];
+  const cStraight = new THREE.Color(0x3ad8ff);
+  const cBrake = new THREE.Color(0xff9f42);
+  const cApex = new THREE.Color(0x4effc4);
+  const tmpCol = new THREE.Color();
+
+  const rawOffs = new Float32Array(segs);
+  for (let i = 0; i < segs; i++) {
+    rawOffs[i] = idealLineOffsetAt((i / segs) * len, mapId);
+  }
+  const smoothOffs = new Float32Array(segs);
+  const win = 5;
+  for (let i = 0; i < segs; i++) {
+    let sum = 0;
+    let wSum = 0;
+    for (let k = -win; k <= win; k++) {
+      const w = 1 - Math.abs(k) / (win + 1);
+      sum += rawOffs[(i + k + segs) % segs] * w;
+      wSum += w;
+    }
+    smoothOffs[i] = sum / wSum;
+  }
+
+  for (let i = 0; i <= segs; i++) {
+    const idx = i === segs ? 0 : i;
+    const s = (idx / segs) * len;
+    const p = roadAt(s, mapId);
+    const ahead = roadAt(s + 42, mapId);
+    const off = smoothOffs[idx];
+
+    if (Math.abs(p.curvature) >= 0.009) tmpCol.copy(cApex);
+    else if (Math.abs(ahead.curvature) >= 0.0095) tmpCol.copy(cBrake);
+    else tmpCol.copy(cStraight);
+
+    const halfW = 0.24;
+    for (const d of [-halfW, halfW]) {
+      verts.push(p.x + p.rightX * (off + d), p.y + 0.052, p.z + p.rightZ * (off + d));
+      colors.push(tmpCol.r, tmpCol.g, tmpCol.b);
+    }
+    if (i > 0) {
+      const n = verts.length / 3;
+      indices.push(n - 4, n - 2, n - 3, n - 3, n - 2, n - 1);
+    }
+  }
+  const lineGeo = new THREE.BufferGeometry();
+  lineGeo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+  lineGeo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  lineGeo.setIndex(indices);
+  const racingLineMesh = new THREE.Mesh(
+    lineGeo,
+    new THREE.MeshBasicMaterial({
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.34,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      toneMapped: false,
+    })
+  );
+  guideGroup.add(racingLineMesh);
+
+  // 2. 弯心 Apex 发光贴弯标靶带
+  const apexTex = createApexMarkerTexture();
+  const apexMat = new THREE.MeshBasicMaterial({
+    map: apexTex,
+    transparent: true,
+    opacity: 0.88,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    toneMapped: false,
+  });
+  const apexBeacons = [];
+  for (const ax of tr.apexes) {
+    const p = roadAt(ax.s, mapId);
+    const strip = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 16), apexMat);
+    const pos = roadPos(ax.s, ax.side * (p.roadHalf - 1.55), 0.055, mapId);
+    strip.position.copy(pos);
+    strip.rotation.set(-Math.PI / 2, 0, p.heading + (ax.side > 0 ? Math.PI : 0));
+    parent.add(strip);
+
+    // 路缘内侧一对小巧发光 Apex 指示桩（清晰指引弯心切点，不遮挡视野）
+    const polePos = roadPos(ax.s, ax.side * (p.roadHalf + 0.1), 0.72, mapId);
+    const beacon = new THREE.Mesh(
+      new THREE.BoxGeometry(0.18, 1.25, 0.36),
+      new THREE.MeshBasicMaterial({ color: 0x4effc8, toneMapped: false })
+    );
+    beacon.position.copy(polePos);
+    beacon.rotation.y = p.heading;
+    parent.add(beacon);
+    apexBeacons.push(beacon);
+  }
+
+  // 3. 路段加速带（Boost Pads：路面霓虹三连箭头）
+  const padMat = new THREE.MeshBasicMaterial({
+    map: createBoostPadTexture(mapId === 'shibuya' ? '#3ef2ff' : '#ffd25a'),
+    transparent: true,
+    opacity: 0.92,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    toneMapped: false,
+  });
+  for (const pad of tr.boostPads) {
+    const p = roadAt(pad.s, mapId);
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(pad.halfW * 2, pad.halfL * 2), padMat);
+    m.position.copy(roadPos(pad.s, pad.offset, 0.056, mapId));
+    m.rotation.set(-Math.PI / 2, 0, p.heading);
+    parent.add(m);
+  }
+
+  return {
+    setRacingLineVisible(v) { guideGroup.visible = !!v; },
+    pulse(t) {
+      padMat.opacity = 0.72 + Math.sin(t * 6.5) * 0.22;
+      const sc = 0.92 + Math.sin(t * 5.2) * 0.14;
+      for (let i = 0; i < apexBeacons.length; i++) apexBeacons[i].scale.y = sc;
+    },
+  };
+}
+
 /**
- * 彻底重做【赛博涩谷】：高对比度雨夜东京街景（全 InstancedMesh 合批，低 DrawCalls + 电影质感）
- * - 切砖人行道 + 1F 东京商业裙楼（便利店/拉面/橱窗/卷帘门/贩卖机）
- * - 3 款高低错落塔楼 + 退台顶冠 + 空调冷却塔 + 红色航标灯
- * - 8 款清晰高排版 3D 竖排霓虹灯箱店招（带金属背壳与支架）+ 4 款横幅灯箱
- * - 远景东京高楼天际线剪影群
- * - 涩谷全向十字路口 + L 型悬臂红绿灯龙门 + 菱形预告标线 + 路面导向箭头 + 湿滑路面垂直倒影光柱
+ * 赛博涩谷多段都市街景：
+ * - 商业街区（1F 便利店/拉面/橱窗 + 立体竖排霓虹灯箱 + 切砖人行道）
+ * - 开阔涩谷全向十字广场（21m 超宽斑马线广场 + 四角围合商厦 + L型悬臂红绿灯）
+ * - 首都高高架快速路（+9.2m 空中高架箱梁 + 混凝土T型桥墩 + 透空金属隔音屏 + 蓝色首都高龙门牌）
+ * - 宫益坂明亮现代地下隧道（白瓷砖 + 双排荧光灯）
  */
-function buildShibuyaCity(parent, lamps) {
+function buildShibuyaCity(parent, lamps, concreteMat) {
   const tr = MAPS.shibuya;
   const len = tr.trackLength;
-  const rh = tr.roadHalf;
   const crossS = tr.crossingS;
 
   const darkSteel = new THREE.MeshStandardMaterial({ color: 0x161d28, metalness: 0.78, roughness: 0.34 });
@@ -417,16 +608,15 @@ function buildShibuyaCity(parent, lamps) {
   const crownMat = new THREE.MeshStandardMaterial({ color: 0x111724, roughness: 0.62, metalness: 0.45 });
   const beaconMat = new THREE.MeshBasicMaterial({ color: 0xff2b4e, toneMapped: false });
 
-  // 城市无缝暗色基底（消除建筑底部悬空黑洞）
   const cityFloor = new THREE.Mesh(
-    new THREE.PlaneGeometry(1800, 1800),
+    new THREE.PlaneGeometry(1900, 1900),
     new THREE.MeshStandardMaterial({ color: 0x070a12, roughness: 0.88, metalness: 0.08 })
   );
   cityFloor.rotation.x = -Math.PI / 2;
-  cityFloor.position.set(160, -3.3, 0);
+  cityFloor.position.set(160, -4.8, 0);
   parent.add(cityFloor);
 
-  // 道路两侧切砖人行道（宽度 5.4m，紧贴护栏托住所有商业裙楼底座）
+  // 仅地面商业段铺设切砖人行道（高架段自动切换为高架桥体，视觉分段鲜明！）
   const sidewalkTex = createSidewalkTexture();
   const sidewalkMat = new THREE.MeshStandardMaterial({
     map: sidewalkTex,
@@ -435,10 +625,78 @@ function buildShibuyaCity(parent, lamps) {
     envMapIntensity: 0.75,
     side: THREE.DoubleSide,
   });
-  roadRibbon(parent, -(rh + 5.8), -(rh + 0.18), sidewalkMat, 0.12, 3.0, 3.2, 6.0, 'shibuya');
-  roadRibbon(parent, rh + 0.18, rh + 5.8, sidewalkMat, 0.12, 3.0, 3.2, 6.0, 'shibuya');
+  const isStreetLevel = (p) => !isInElevated(p.s, 'shibuya') && !isInTunnel(p.s, 'shibuya');
+  roadRibbonVar(parent, (p) => [-(p.roadHalf + 5.6), -(p.roadHalf + 0.18)], sidewalkMat, 0.12, 3.0, 3.2, 6.0, 'shibuya', isStreetLevel);
+  roadRibbonVar(parent, (p) => [p.roadHalf + 0.18, p.roadHalf + 5.6], sidewalkMat, 0.12, 3.0, 3.2, 6.0, 'shibuya', isStreetLevel);
 
-  // 1F 商业裙楼材质（4 格真实东京商业立面）
+  // 首都高高架快速路专属结构：桥下混凝土箱梁 + T 型高架桥墩 + 透空金属隔音屏障 + 首都高龙门牌
+  const dummy = new THREE.Object3D();
+  dummy.rotation.order = 'YXZ';
+  const pushM = (arr, px, py, pz, ry, sx, sy, sz, rx = 0) => {
+    dummy.position.set(px, py, pz);
+    dummy.rotation.set(rx, ry, 0);
+    dummy.scale.set(sx, sy, sz);
+    dummy.updateMatrix();
+    arr.push(dummy.matrix.clone());
+  };
+
+  const deckUnderMats = [];
+  const pierMats = [];
+  const pierCapMats = [];
+  const barrierWallMats = [];
+  const soundPostMats = [];
+  const soundRailMats = [];
+
+  for (const [eStart, eEnd] of tr.elevated) {
+    // 高架入口蓝色首都高标志龙门牌（沿高架再增设中段龙门牌，强化首都高地标识别度）
+    for (const gantryS of [eStart + 18, eStart + (eEnd - eStart) * 0.48]) {
+      const ep = roadAt(gantryS, 'shibuya');
+      const eg = new THREE.Group();
+      eg.position.set(ep.x, ep.y, ep.z);
+      eg.rotation.y = ep.heading;
+      for (const sx of [-ep.roadHalf - 1.1, ep.roadHalf + 1.1]) box(eg, darkSteel, 0.36, 7.6, 0.36, sx, 3.8, 0);
+      box(eg, darkSteel, (ep.roadHalf + 1.35) * 2, 0.36, 0.36, 0, 7.5, 0);
+      const eBoard = new THREE.Mesh(
+        new THREE.PlaneGeometry(9.4, 2.75),
+        new THREE.MeshBasicMaterial({ map: createElevatedGantryTexture(), toneMapped: false, side: THREE.DoubleSide })
+      );
+      eBoard.position.set(0, 6.65, 0.28);
+      eg.add(eBoard);
+      parent.add(eg);
+    }
+
+    for (let s = eStart; s <= eEnd; s += 8) {
+      const p = roadAt(s, 'shibuya');
+      const rh = p.roadHalf;
+      const pitch = Math.asin(THREE.MathUtils.clamp(p.slope, -0.35, 0.35));
+      // 桥面下方混凝土箱梁：沿纵坡贴合且顶面下沉至 p.y - 0.35 之下，彻底杜绝纵坡穿出路面！
+      pushM(deckUnderMats, p.x, p.y - 1.08, p.z, p.heading, (rh + 0.85) * 2, 1.4, 8.4, pitch);
+      // 两侧高架防撞水泥护墙 + 上方蓝青细导光条与隔音立柱（沿纵坡顺滑衔接）
+      for (const side of [-1, 1]) {
+        const bx = p.x + p.rightX * side * (rh + 0.58);
+        const bz = p.z + p.rightZ * side * (rh + 0.58);
+        pushM(barrierWallMats, bx, p.y + 0.55, bz, p.heading, 0.52, 1.25, 8.25, pitch);
+        pushM(soundPostMats, bx, p.y + 1.85, bz, p.heading, 0.14, 1.5, 0.14, 0);
+        pushM(soundRailMats, bx, p.y + 2.38, bz, p.heading, 0.08, 0.1, 8.25, pitch);
+      }
+      // 每 32m 一座粗壮混凝土 T 型高架桥墩扎入地面
+      if (Math.floor((s - eStart) / 8) % 4 === 0) {
+        const hPier = Math.max(2.5, p.y + 4.8);
+        pushM(pierMats, p.x, p.y - 1.7 - hPier * 0.5, p.z, p.heading, 2.8, hPier, 2.6, 0);
+        pushM(pierCapMats, p.x, p.y - 2.1, p.z, p.heading, (rh + 0.4) * 1.75, 1.2, 2.9, 0);
+      }
+    }
+  }
+  const unitBox = new THREE.BoxGeometry(1, 1, 1);
+  const unitPlane = new THREE.PlaneGeometry(1, 1);
+  makeInstanced(parent, unitBox, concreteMat, deckUnderMats);
+  makeInstanced(parent, unitBox, concreteMat, pierMats);
+  makeInstanced(parent, unitBox, concreteMat, pierCapMats);
+  makeInstanced(parent, unitBox, concreteMat, barrierWallMats);
+  makeInstanced(parent, unitBox, darkSteel, soundPostMats);
+  makeInstanced(parent, unitBox, new THREE.MeshBasicMaterial({ color: 0x4ae8ff, toneMapped: false }), soundRailMats);
+
+  // 商业街区立面材质与 8 款东京竖排霓虹店招
   const storefrontTex = createTokyoStorefrontTexture();
   const storefrontMat = new THREE.MeshStandardMaterial({
     map: storefrontTex,
@@ -449,7 +707,6 @@ function buildShibuyaCity(parent, lamps) {
     metalness: 0.25,
   });
 
-  // 3 款中高层东京建筑立面材质（克制低饱和深暗底色，无廉价波点）
   const towerMats = [0, 1, 2].map((style) => {
     const tex = createTokyoTowerTexture(style);
     return new THREE.MeshStandardMaterial({
@@ -463,7 +720,6 @@ function buildShibuyaCity(parent, lamps) {
     });
   });
 
-  // 8 款清晰有版式的东京竖排霓虹灯箱招牌（克制高级单色高对比配色）
   const vSignSpecs = [
     { chars: ['渋', '谷', '電', '脳'], tag: 'SHIBUYA', sub: 'CENTER ST', bg: '#0c0712', border: '#ff2e6d', fg: '#fff6fa', accent: '#ff2e6d', streak: 0xff2e6d },
     { chars: ['深', '夜', '珈', '琲'], tag: '24H OPEN', sub: 'COFFEE BAR', bg: '#130d07', border: '#ffaa42', fg: '#fff6e8', accent: '#ffaa42', streak: 0xffa83c },
@@ -476,7 +732,6 @@ function buildShibuyaCity(parent, lamps) {
   ];
   const vSignMats = vSignSpecs.map((sp) => new THREE.MeshBasicMaterial({ map: createTokyoVerticalSign(sp), toneMapped: false, side: THREE.DoubleSide }));
 
-  // 4 款横排招牌灯箱
   const hSignSpecs = [
     { title: '渋谷センター街', sub: 'SHIBUYA MIDNIGHT LOOP', bg: '#0b0a14', accent: '#ff346c', fg: '#ffffff' },
     { title: '24H 駐車場 // P', sub: 'OPEN ALL NIGHT · B2F', bg: '#08121c', accent: '#36e4ff', fg: '#eefaff' },
@@ -485,8 +740,6 @@ function buildShibuyaCity(parent, lamps) {
   ];
   const hSignMats = hSignSpecs.map((sp) => new THREE.MeshBasicMaterial({ map: createTokyoHorizontalSign(sp), toneMapped: false, side: THREE.DoubleSide }));
 
-  // 收集批量 InstancedMesh 矩阵（大幅压低 Draw Calls）
-  const dummy = new THREE.Object3D();
   const baseMatrices = [];
   const awningMatrices = [];
   const towerBatches = [[], [], []];
@@ -501,87 +754,65 @@ function buildShibuyaCity(parent, lamps) {
   const wetStreakColors = [];
   const bollardMatrices = [];
 
-  const pushM = (arr, px, py, pz, ry, sx, sy, sz) => {
-    dummy.position.set(px, py, pz);
-    dummy.rotation.set(0, ry, 0);
-    dummy.scale.set(sx, sy, sz);
-    dummy.updateMatrix();
-    arr.push(dummy.matrix.clone());
-  };
-
-  // 沿环线布置高低错落的东京商业建筑群（每 26m 一排，含净空检测零穿帮）
   for (let s = 12; s < len - 8; s += 26) {
-    if (isInCrossing(s, 'shibuya', 32) || isInTunnel(s, 'shibuya')) continue;
+    if (isInCrossing(s, 'shibuya', 34) || isInTunnel(s, 'shibuya')) continue;
     const p = roadAt(s, 'shibuya');
+    const rh = p.roadHalf;
+    const onElevated = isInElevated(s, 'shibuya');
     const heading = p.heading;
     const fx = -Math.sin(heading);
     const fz = -Math.cos(heading);
 
     for (const side of [-1, 1]) {
+      // 高架段建筑退后至 15~28m 形成开阔空中走廊，地面商业段紧贴人行道形成繁华峡谷
       const w = 10 + rnd() * 7.5;
       const d = 15 + rnd() * 8.5;
-      // 明显高低错落：25% 低矮 3-4 层商楼(14-22m)、45% 中高层(26-44m)、30% 标志摩天楼(48-76m)
       const tierR = rnd();
-      const h = tierR < 0.25 ? 14 + rnd() * 8 : tierR < 0.7 ? 26 + rnd() * 18 : 48 + rnd() * 28;
-      const baseDist = rh + 5.6 + w * 0.5 + rnd() * 1.4;
+      const h = onElevated
+        ? 30 + rnd() * 44
+        : tierR < 0.25 ? 14 + rnd() * 8 : tierR < 0.7 ? 26 + rnd() * 18 : 48 + rnd() * 28;
+      const baseDist = onElevated ? rh + 14.5 + w * 0.5 + rnd() * 8.5 : rh + 5.6 + w * 0.5 + rnd() * 1.4;
       const bx = p.x + p.rightX * side * baseDist;
       const bz = p.z + p.rightZ * side * baseDist;
 
-      // 闭环净空检测：确保不侵入其他赛段
-      if (minDistanceToTrackXZ(bx, bz, 'shibuya') < rh + w * 0.5 + 4.4) continue;
+      if (minDistanceToTrackXZ(bx, bz, 'shibuya') < rh + w * 0.5 + (onElevated ? 8.0 : 4.4)) continue;
 
-      const by = p.y - 3.0; // 底部扎进地面，绝不悬空
-      const podiumH = 8.4; // 含地下 3m 延伸 + 地上 5.4m 1F商业层
-      pushM(baseMatrices, bx, by + podiumH * 0.5, bz, heading, w + 0.5, podiumH, d + 0.4);
+      const by = -4.6;
+      const podiumH = onElevated ? 10.0 : 8.4 + Math.max(0, p.y);
+      if (!onElevated) {
+        pushM(baseMatrices, bx, by + podiumH * 0.5, bz, heading, w + 0.5, podiumH, d + 0.4);
+        const frontOff = -side * (w * 0.5 + 0.75);
+        pushM(awningMatrices, bx + p.rightX * frontOff, p.y + 4.35, bz + p.rightZ * frontOff, heading, 1.15, 0.22, d * 0.94);
+      }
 
-      // 挑出人行道上方的商业雨棚
-      const frontOff = -side * (w * 0.5 + 0.75);
-      pushM(
-        awningMatrices,
-        bx + p.rightX * frontOff,
-        p.y + 4.35,
-        bz + p.rightZ * frontOff,
-        heading,
-        1.15,
-        0.22,
-        d * 0.94
-      );
-
-      // 中高层塔体（随机 3 款真实东京立面）
       const styleIdx = Math.floor(rnd() * 3);
       pushM(towerBatches[styleIdx], bx, by + podiumH + h * 0.5, bz, heading, w, h, d);
 
-      // 退台顶层机房 + 水箱/冷却塔 + 红色航标灯
       const topH = 3.2 + rnd() * 6.5;
       pushM(crownMatrices, bx, by + podiumH + h + topH * 0.5, bz, heading, w * 0.66, topH, d * 0.64);
       pushM(roofUnitMatrices, bx + fx * (d * 0.16), by + podiumH + h + topH + 1.1, bz + fz * (d * 0.16), heading, w * 0.24, 2.2, d * 0.22);
-      if (h > 36) {
-        pushM(beaconMatrices, bx, by + podiumH + h + topH + 2.6, bz, heading, 0.42, 0.42, 0.42);
-      }
+      if (h > 36) pushM(beaconMatrices, bx, by + podiumH + h + topH + 2.6, bz, heading, 0.42, 0.42, 0.42);
 
-      // 立体 3D 竖排霓虹灯箱招牌（面向来车方向斜伸出墙外，真正东京街景灵魂！）
-      if (rnd() > 0.18) {
+      // 商业段放密集立体竖排店招；高架段只在高层立面放少量大看板（拉开段落氛围差异！）
+      if ((!onElevated && rnd() > 0.18) || (onElevated && rnd() > 0.62)) {
         const sIdx = Math.floor(rnd() * vSignSpecs.length);
-        const signH = 7.2 + rnd() * 5.2;
-        const signW = 2.0 + rnd() * 0.55;
-        const signY = p.y + 6.4 + rnd() * Math.min(11, h * 0.45);
+        const signH = onElevated ? 10.5 + rnd() * 5.0 : 7.2 + rnd() * 5.2;
+        const signW = onElevated ? 2.8 : 2.0 + rnd() * 0.55;
+        const signY = (onElevated ? p.y + 9.5 : p.y + 6.4) + rnd() * Math.min(11, h * 0.4);
         const zShift = (rnd() - 0.5) * d * 0.48;
         const protrude = -side * (w * 0.5 + 1.35);
         const sx = bx + p.rightX * protrude + fx * zShift;
         const sz = bz + p.rightZ * protrude + fz * zShift;
 
-        // 金属灯箱厚度背壳 + 墙面连接支架
         pushM(signFrameMatrices, sx, signY, sz, heading, signW + 0.14, signH + 0.14, 0.34);
         const brOff = -side * (w * 0.5 + 0.65);
         pushM(signBracketMatrices, bx + p.rightX * brOff + fx * zShift, signY + signH * 0.28, bz + p.rightZ * brOff + fz * zShift, heading, 1.4, 0.12, 0.12);
         pushM(signBracketMatrices, bx + p.rightX * brOff + fx * zShift, signY - signH * 0.28, bz + p.rightZ * brOff + fz * zShift, heading, 1.4, 0.12, 0.12);
 
-        // 双面发光灯箱正面与背面（垂直于赛道，正对玩家来车视野极度清晰！）
         pushM(vSignBatches[sIdx], sx - fx * 0.19, signY, sz - fz * 0.19, heading, signW, signH, 1);
         pushM(vSignBatches[sIdx], sx + fx * 0.19, signY, sz + fz * 0.19, heading + Math.PI, signW, signH, 1);
 
-        // 在招牌下方潮湿路面上投下一条克制的竖向湿路反射光带
-        if (rnd() > 0.38) {
+        if (!onElevated && rnd() > 0.38) {
           const roadRefX = p.x + p.rightX * side * (rh - 1.65) + fx * zShift;
           const roadRefZ = p.z + p.rightZ * side * (rh - 1.65) + fz * zShift;
           dummy.position.set(roadRefX, p.y + 0.032, roadRefZ);
@@ -593,40 +824,32 @@ function buildShibuyaCity(parent, lamps) {
         }
       }
 
-      // 横排门头商业灯箱（40% 概率）
-      if (rnd() > 0.55) {
+      if (!onElevated && rnd() > 0.55) {
         const hIdx = Math.floor(rnd() * hSignSpecs.length);
         const faceOff = -side * (w * 0.5 + 0.32);
-        const hsx = bx + p.rightX * faceOff;
-        const hsz = bz + p.rightZ * faceOff;
         const rotY = side > 0 ? heading - Math.PI / 2 : heading + Math.PI / 2;
-        pushM(hSignBatches[hIdx], hsx, p.y + 5.85, hsz, rotY, Math.min(9.5, d * 0.65), 2.15, 1);
+        pushM(hSignBatches[hIdx], bx + p.rightX * faceOff, p.y + 5.85, bz + p.rightZ * faceOff, rotY, Math.min(9.5, d * 0.65), 2.15, 1);
       }
     }
   }
 
-  // 远景东京高楼天际线剪影（环线外围 280m~480m，赋予宏大都市纵深）
+  // 远景东京摩天楼天际线
   const farSkyMatrices = [];
   const farBeaconMatrices = [];
   const farMat = new THREE.MeshBasicMaterial({ color: 0x0b1222 });
   for (let i = 0; i < 68; i++) {
     const ang = (i / 68) * Math.PI * 2 + (rnd() - 0.5) * 0.05;
-    const dist = 340 + rnd() * 145;
+    const dist = 350 + rnd() * 145;
     const fx = 165 + Math.cos(ang) * dist;
     const fz = 10 + Math.sin(ang) * dist;
     if (minDistanceToTrackXZ(fx, fz, 'shibuya') < 90) continue;
-    const fw = 22 + rnd() * 26;
-    const fd = 22 + rnd() * 26;
-    const fh = 72 + rnd() * 98;
+    const fw = 22 + rnd() * 26, fd = 22 + rnd() * 26, fh = 72 + rnd() * 98;
     pushM(farSkyMatrices, fx, -6 + fh * 0.5, fz, rnd() * Math.PI, fw, fh, fd);
     if (fh > 110) pushM(farBeaconMatrices, fx, -6 + fh + 0.8, fz, 0, 0.9, 0.9, 0.9);
   }
-  makeInstanced(parent, new THREE.BoxGeometry(1, 1, 1), farMat, farSkyMatrices);
-  makeInstanced(parent, new THREE.BoxGeometry(1, 1, 1), beaconMat, farBeaconMatrices);
+  makeInstanced(parent, unitBox, farMat, farSkyMatrices);
+  makeInstanced(parent, unitBox, beaconMat, farBeaconMatrices);
 
-  // 合批提交所有建筑与招牌 InstancedMesh（极大压缩 Draw Calls）
-  const unitBox = new THREE.BoxGeometry(1, 1, 1);
-  const unitPlane = new THREE.PlaneGeometry(1, 1);
   makeInstanced(parent, unitBox, storefrontMat, baseMatrices);
   makeInstanced(parent, unitBox, darkHousing, awningMatrices);
   towerBatches.forEach((mats, idx) => makeInstanced(parent, unitBox, towerMats[idx], mats));
@@ -638,23 +861,20 @@ function buildShibuyaCity(parent, lamps) {
   vSignBatches.forEach((mats, idx) => makeInstanced(parent, unitPlane, vSignMats[idx], mats));
   hSignBatches.forEach((mats, idx) => makeInstanced(parent, unitPlane, hSignMats[idx], mats));
 
-  // 路面导向箭头 + 菱形预告标线 + 急弯箭头导向牌
+  // 路面导向箭头 + 菱形减速标线 + 弯道指示牌
   const arrowStraightMat = new THREE.MeshBasicMaterial({ map: createRoadArrowTexture('straight'), transparent: true, depthWrite: false });
   const arrowLeftMat = new THREE.MeshBasicMaterial({ map: createRoadArrowTexture('left'), transparent: true, depthWrite: false });
   const arrowRightMat = new THREE.MeshBasicMaterial({ map: createRoadArrowTexture('right'), transparent: true, depthWrite: false });
   const diamondMat = new THREE.MeshBasicMaterial({ map: createDiamondMarkingTexture(), transparent: true, depthWrite: false });
-
-  const straightArrowMats = [];
-  const leftArrowMats = [];
-  const rightArrowMats = [];
-  const diamondMats = [];
+  const straightArrowMats = [], leftArrowMats = [], rightArrowMats = [], diamondMats = [];
 
   for (let s = 35; s < len - 25; s += 75) {
-    if (isInCrossing(s, 'shibuya', 28) || isInTunnel(s, 'shibuya')) continue;
+    if (isInCrossing(s, 'shibuya', 30) || isInTunnel(s, 'shibuya')) continue;
     const p = roadAt(s, 'shibuya');
     const ahead = roadAt(s + 55, 'shibuya');
     const targetArr = ahead.curvature > 0.0085 ? leftArrowMats : ahead.curvature < -0.0085 ? rightArrowMats : straightArrowMats;
-    for (const laneOff of [-3.5, 3.5]) {
+    const lane = Math.min(3.5, p.roadHalf * 0.48);
+    for (const laneOff of [-lane, lane]) {
       const lp = roadPos(s, laneOff, 0.044, 'shibuya');
       dummy.position.copy(lp);
       dummy.rotation.set(-Math.PI / 2, 0, p.heading);
@@ -663,15 +883,15 @@ function buildShibuyaCity(parent, lamps) {
       targetArr.push(dummy.matrix.clone());
     }
   }
-  // 十字路口前两组经典日本白色菱形减速标线 (◊)
-  for (const deltaS of [-56, -34, 34, 56]) {
+  for (const deltaS of [-58, -36, 36, 58]) {
     const ds = wrapS(crossS + deltaS, len);
     const p = roadAt(ds, 'shibuya');
-    for (const laneOff of [-3.5, 3.5]) {
+    const lane = Math.min(4.2, p.roadHalf * 0.46);
+    for (const laneOff of [-lane, lane]) {
       const lp = roadPos(ds, laneOff, 0.044, 'shibuya');
       dummy.position.copy(lp);
       dummy.rotation.set(-Math.PI / 2, 0, p.heading);
-      dummy.scale.set(1.8, 4.4, 1);
+      dummy.scale.set(1.85, 4.4, 1);
       dummy.updateMatrix();
       diamondMats.push(dummy.matrix.clone());
     }
@@ -681,35 +901,32 @@ function buildShibuyaCity(parent, lamps) {
   makeInstanced(parent, unitPlane, arrowRightMat, rightArrowMats);
   makeInstanced(parent, unitPlane, diamondMat, diamondMats);
 
-  // 都市急弯外侧高对比反光箭头指示牌（>>> / <<<）
   const chevRightMat = new THREE.MeshBasicMaterial({ map: createChevronBoardTexture(true), toneMapped: false, side: THREE.DoubleSide });
   const chevLeftMat = new THREE.MeshBasicMaterial({ map: createChevronBoardTexture(false), toneMapped: false, side: THREE.DoubleSide });
-  const chevPostMats = [];
-  const chevRightMats = [];
-  const chevLeftMats = [];
+  const chevPostMats = [], chevRightMats = [], chevLeftMats = [];
   for (let s = 18; s < len; s += 16) {
-    if (isInTunnel(s, 'shibuya') || isInCrossing(s, 'shibuya', 28)) continue;
+    if (isInTunnel(s, 'shibuya') || isInCrossing(s, 'shibuya', 30)) continue;
     const p = roadAt(s, 'shibuya');
     if (Math.abs(p.curvature) < 0.009) continue;
     const isRightTurn = p.curvature < 0;
     const outerSide = isRightTurn ? -1 : 1;
-    const bp = roadPos(s, outerSide * (rh + 1.1), 0, 'shibuya');
+    const bp = roadPos(s, outerSide * (p.roadHalf + 1.15), 0, 'shibuya');
     pushM(chevPostMats, bp.x, bp.y + 1.25, bp.z, p.heading, 0.1, 2.5, 0.1);
-    const boardRot = p.heading + (isRightTurn ? -0.35 : 0.35);
-    pushM(isRightTurn ? chevRightMats : chevLeftMats, bp.x, bp.y + 2.25, bp.z, boardRot, 1.85, 0.92, 1);
+    pushM(isRightTurn ? chevRightMats : chevLeftMats, bp.x, bp.y + 2.25, bp.z, p.heading + (isRightTurn ? -0.35 : 0.35), 1.85, 0.92, 1);
   }
   makeInstanced(parent, unitBox, darkSteel, chevPostMats);
   makeInstanced(parent, unitPlane, chevRightMat, chevRightMats);
   makeInstanced(parent, unitPlane, chevLeftMat, chevLeftMats);
 
-  // 涩谷全向十字路口核心（高架导视牌 + 四角 L 型悬臂红绿灯 + 斑马线 + 红绿灯潮汐窗口）
+  // 涩谷开阔全向十字广场（路半宽 10.6m -> 超大 30m 斑马线广场！）
   const cp = roadAt(crossS, 'shibuya');
+  const crh = cp.roadHalf;
   const crossGroup = new THREE.Group();
   crossGroup.position.set(cp.x, cp.y, cp.z);
   crossGroup.rotation.y = cp.heading;
 
   const sideRoad = new THREE.Mesh(
-    new THREE.PlaneGeometry(120, 26),
+    new THREE.PlaneGeometry(130, 32),
     new THREE.MeshStandardMaterial({ color: 0x1a202c, roughness: 0.36, metalness: 0.24 })
   );
   sideRoad.rotation.x = -Math.PI / 2;
@@ -717,58 +934,54 @@ function buildShibuyaCity(parent, lamps) {
   crossGroup.add(sideRoad);
 
   const crosswalk = new THREE.Mesh(
-    new THREE.PlaneGeometry(25, 25),
+    new THREE.PlaneGeometry(30, 30),
     new THREE.MeshBasicMaterial({ map: createCrosswalkTexture(), transparent: true, depthWrite: false })
   );
   crosswalk.rotation.x = -Math.PI / 2;
   crosswalk.position.y = 0.048;
   crossGroup.add(crosswalk);
 
-  // 进场高架绿色东京导视龙门牌（略抬高留出路口正前方红绿灯视野）
   const guideGantry = new THREE.Group();
-  guideGantry.position.set(0, 0, 26);
-  for (const sx of [-rh - 1.2, rh + 1.2]) box(guideGantry, darkSteel, 0.36, 8.4, 0.36, sx, 4.2, 0);
-  box(guideGantry, darkSteel, (rh + 1.45) * 2, 0.38, 0.38, 0, 8.25, 0);
+  guideGantry.position.set(0, 0, 28);
+  for (const sx of [-crh - 1.2, crh + 1.2]) box(guideGantry, darkSteel, 0.36, 8.6, 0.36, sx, 4.3, 0);
+  box(guideGantry, darkSteel, (crh + 1.45) * 2, 0.38, 0.38, 0, 8.45, 0);
   const gBoard = new THREE.Mesh(
-    new THREE.PlaneGeometry(9.6, 2.75),
+    new THREE.PlaneGeometry(10.6, 2.9),
     new THREE.MeshBasicMaterial({ map: createHighwaySignTexture(), toneMapped: false, side: THREE.DoubleSide })
   );
-  gBoard.position.set(0, 7.4, 0.28);
+  gBoard.position.set(0, 7.55, 0.28);
   guideGantry.add(gBoard);
   crossGroup.add(guideGantry);
 
-  // 路口四角真实 L 型悬臂信号灯杆 + 三色信号灯箱
   const signalLampMat = new THREE.MeshBasicMaterial({ color: 0x36ff9d, toneMapped: false });
   const housingMat = new THREE.MeshStandardMaterial({ color: 0x111722, metalness: 0.7, roughness: 0.4 });
-  for (const [cx, cz, armDir] of [[-rh - 1.5, -13.8, 1], [rh + 1.5, -13.8, -1], [-rh - 1.5, 13.8, 1], [rh + 1.5, 13.8, -1]]) {
-    box(crossGroup, darkSteel, 0.24, 7.0, 0.24, cx, 3.5, cz);
-    box(crossGroup, darkSteel, 6.2, 0.18, 0.18, cx + armDir * 3.1, 6.75, cz);
-    box(crossGroup, housingMat, 1.9, 0.65, 0.42, cx + armDir * 4.5, 6.75, cz);
-    box(crossGroup, signalLampMat, 1.65, 0.36, 0.46, cx + armDir * 4.5, 6.75, cz);
+  for (const [cx, cz, armDir] of [[-crh - 1.5, -16, 1], [crh + 1.5, -16, -1], [-crh - 1.5, 16, 1], [crh + 1.5, 16, -1]]) {
+    box(crossGroup, darkSteel, 0.24, 7.2, 0.24, cx, 3.6, cz);
+    box(crossGroup, darkSteel, 7.4, 0.18, 0.18, cx + armDir * 3.7, 6.95, cz);
+    box(crossGroup, housingMat, 2.1, 0.65, 0.42, cx + armDir * 5.2, 6.95, cz);
+    box(crossGroup, signalLampMat, 1.8, 0.36, 0.46, cx + armDir * 5.2, 6.95, cz);
   }
 
-  // 路口四角标志商业大厦（包裹全向十字路口，彻底填满涩谷街区包围感）
   const cornerDefs = [
-    [-25, -24, 18, 46, 18, 0, 0],
-    [25, -24, 18, 54, 18, 1, 3],
-    [-25, 24, 18, 38, 18, 2, 1],
-    [25, 24, 18, 48, 18, 0, 4],
+    [-28, -26, 18, 48, 18, 0, 0],
+    [28, -26, 18, 56, 18, 1, 3],
+    [-28, 26, 18, 40, 18, 2, 1],
+    [28, 26, 18, 50, 18, 0, 4],
   ];
   for (const [bx, bz, bw, bh, bd, tIdx, sIdx] of cornerDefs) {
     box(crossGroup, storefrontMat, bw + 0.6, 8.2, bd + 0.6, bx, 1.1, bz);
     box(crossGroup, towerMats[tIdx], bw, bh, bd, bx, 5.2 + bh * 0.5, bz);
     box(crossGroup, crownMat, bw * 0.66, 5.5, bd * 0.66, bx, 5.2 + bh + 2.75, bz);
     box(crossGroup, beaconMat, 0.55, 0.55, 0.55, bx, 5.2 + bh + 5.9, bz);
-    const scr = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 14.5), vSignMats[sIdx]);
+    const scr = new THREE.Mesh(new THREE.PlaneGeometry(4.6, 15.0), vSignMats[sIdx]);
     scr.position.set(bx - Math.sign(bx) * (bw * 0.5 + 1.1), 13.5, bz - Math.sign(bz) * (bd * 0.35));
-    scr.lookAt(0, 12, 22);
+    scr.lookAt(0, 12, 24);
     crossGroup.add(scr);
   }
 
-  // 红绿灯潮汐窗口激光警戒线（克制半透明）
   const laserWall = new THREE.Mesh(
-    new THREE.PlaneGeometry(8.8, 2.5),
-    new THREE.MeshBasicMaterial({ color: 0xff2868, transparent: true, opacity: 0.38, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false })
+    new THREE.PlaneGeometry(11.0, 2.5),
+    new THREE.MeshBasicMaterial({ color: 0xff2868, transparent: true, opacity: 0.36, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false })
   );
   laserWall.position.set(0, 1.35, 0);
   laserWall.visible = false;
@@ -783,47 +996,43 @@ function buildShibuyaCity(parent, lamps) {
   crossGroup.add(crossCars[0], crossCars[1]);
   parent.add(crossGroup);
 
-  // 现代钢桁架人行天桥（3 座，带护栏与低调冷青边灯）
+  // 现代钢桁架人行天桥（仅地面段）
   const bridgeAccentCyan = new THREE.MeshBasicMaterial({ color: 0x4ae8ff, toneMapped: false });
   const bridgeAccentRed = new THREE.MeshBasicMaterial({ color: 0xff3b6e, toneMapped: false });
-  for (const ratio of [0.33, 0.78]) {
+  for (const ratio of [0.49, 0.84]) {
     const bridgeS = ratio * len;
-    if (isInTunnel(bridgeS, 'shibuya') || isInCrossing(bridgeS, 'shibuya', 32)) continue;
+    if (isInTunnel(bridgeS, 'shibuya') || isInCrossing(bridgeS, 'shibuya', 34)) continue;
     const bp = roadAt(bridgeS, 'shibuya');
     const bg = new THREE.Group();
     bg.position.set(bp.x, bp.y, bp.z);
     bg.rotation.y = bp.heading;
-    const span = rh * 2 + 5.6;
+    const span = bp.roadHalf * 2 + 5.6;
     box(bg, darkSteel, span, 1.45, 3.0, 0, 6.9, 0);
     box(bg, darkHousing, span - 0.6, 0.95, 3.16, 0, 7.55, 0);
     box(bg, bridgeAccentCyan, span - 0.2, 0.1, 0.1, 0, 6.22, 1.54);
     box(bg, bridgeAccentRed, span - 0.2, 0.1, 0.1, 0, 6.22, -1.54);
-    for (const side of [-1, 1]) box(bg, darkSteel, 0.68, 7.4, 0.68, side * (rh + 2.5), 3.7, 0);
+    for (const side of [-1, 1]) box(bg, darkSteel, 0.68, 7.4, 0.68, side * (bp.roadHalf + 2.5), 3.7, 0);
     parent.add(bg);
   }
 
-  // 东京弧臂高杆路灯 + 人行道防撞柱 + 路灯下湿滑沥青纵向倒影（全部 InstancedMesh 合批）
-  const poleMatrices = [];
-  const armMatrices = [];
-  const bulbWarmMats = [];
-  const bulbCoolMats = [];
+  // 东京路灯 + 高架快路连续冷白灯 + 湿路倒影
+  const poleMatrices = [], armMatrices = [], bulbWarmMats = [], bulbCoolMats = [];
   const haloMatWarm = new THREE.SpriteMaterial({ map: glowTexture(), color: 0xffbe76, transparent: true, opacity: 0.68, depthWrite: false, blending: THREE.AdditiveBlending });
   const haloMatCool = new THREE.SpriteMaterial({ map: glowTexture(), color: 0x9ce8ff, transparent: true, opacity: 0.64, depthWrite: false, blending: THREE.AdditiveBlending });
 
-  for (let s = 26; s < len - 14; s += 46) {
-    if (isInTunnel(s, 'shibuya') || isInCrossing(s, 'shibuya', 24)) continue;
-    const idx = Math.floor(s / 46);
+  for (let s = 26; s < len - 14; s += 44) {
+    if (isInTunnel(s, 'shibuya') || isInCrossing(s, 'shibuya', 26)) continue;
+    const idx = Math.floor(s / 44);
     const side = idx % 2 === 0 ? 1 : -1;
-    const isWarm = idx % 3 === 0;
+    const onElev = isInElevated(s, 'shibuya');
+    const isWarm = !onElev && idx % 3 === 0;
     const colHex = isWarm ? 0xffbb6e : 0x9ce8ff;
     const p = roadAt(s, 'shibuya');
-    const base = roadPos(s, side * (rh + 1.45), 0, 'shibuya');
+    const rh = p.roadHalf;
+    const base = roadPos(s, side * (rh + (onElev ? 0.9 : 1.45)), 0, 'shibuya');
 
     pushM(poleMatrices, base.x, base.y + 3.65, base.z, p.heading, 0.14, 7.3, 0.14);
-    const armX = base.x - p.rightX * side * 1.1;
-    const armZ = base.z - p.rightZ * side * 1.1;
-    pushM(armMatrices, armX, base.y + 7.25, armZ, p.heading, 2.3, 0.13, 0.13);
-
+    pushM(armMatrices, base.x - p.rightX * side * 1.1, base.y + 7.25, base.z - p.rightZ * side * 1.1, p.heading, 2.3, 0.13, 0.13);
     const bulbX = base.x - p.rightX * side * 2.05;
     const bulbZ = base.z - p.rightZ * side * 2.05;
     const bulbY = base.y + 7.12;
@@ -834,8 +1043,7 @@ function buildShibuyaCity(parent, lamps) {
     halo.position.set(bulbX, bulbY, bulbZ);
     parent.add(halo);
 
-    // 路灯下湿滑柏油纵向倒影光柱
-    dummy.position.set(p.x + p.rightX * side * (rh - 2.3), p.y + 0.034, p.z + p.rightZ * side * (rh - 2.3));
+    dummy.position.set(p.x + p.rightX * side * (rh - 2.2), p.y + 0.034, p.z + p.rightZ * side * (rh - 2.2));
     dummy.rotation.set(-Math.PI / 2, 0, p.heading);
     dummy.scale.set(3.2, 17.5, 1);
     dummy.updateMatrix();
@@ -845,12 +1053,11 @@ function buildShibuyaCity(parent, lamps) {
     lamps.push({ s, point: new THREE.Vector3(bulbX, bulbY - 0.3, bulbZ), isTunnel: false, color: colHex });
   }
 
-  // 人行道边缘防撞柱
   for (let s = 10; s < len; s += 14) {
-    if (isInTunnel(s, 'shibuya') || isInCrossing(s, 'shibuya', 20)) continue;
+    if (isInTunnel(s, 'shibuya') || isInCrossing(s, 'shibuya', 22) || isInElevated(s, 'shibuya')) continue;
     const p = roadAt(s, 'shibuya');
     for (const side of [-1, 1]) {
-      const bp = roadPos(s, side * (rh + 1.05), 0.48, 'shibuya');
+      const bp = roadPos(s, side * (p.roadHalf + 1.05), 0.48, 'shibuya');
       pushM(bollardMatrices, bp.x, bp.y, bp.z, p.heading, 0.11, 0.96, 0.11);
     }
   }
@@ -861,7 +1068,6 @@ function buildShibuyaCity(parent, lamps) {
   makeInstanced(parent, unitBox, new THREE.MeshBasicMaterial({ color: 0xd4f6ff, toneMapped: false }), bulbCoolMats);
   makeInstanced(parent, unitBox, new THREE.MeshStandardMaterial({ color: 0x3b485a, metalness: 0.72, roughness: 0.35 }), bollardMatrices);
 
-  // 合批渲染所有湿滑路面纵向倒影光柱（单次 Draw Call！）
   const wetStreakMat = new THREE.MeshBasicMaterial({
     map: createWetReflectionStreakTexture(),
     transparent: true,
@@ -875,7 +1081,6 @@ function buildShibuyaCity(parent, lamps) {
   return { signalLampMat, laserWall, crossCars, state: 'green', cycle: 0, crossS };
 }
 
-/** 创建连绵起伏的远山山脊剪影环幕（彻底替代廉价 ConeGeometry 圆锥远山） */
 function createMountainRidgeRing(parent, radius, baseY, minH, maxH, colorHex, seedOffset = 0) {
   const segs = 128;
   const verts = [];
@@ -909,70 +1114,161 @@ function createMountainRidgeRing(parent, radius, baseY, minH, maxH, colorHex, se
 }
 
 /**
- * 深度润色【秋名山】：
- * - 真实带泄水孔山壁挡土墙 + 顶部防落石护坡立柱
- * - 成组高对比黑黄弯道箭头指示牌 (>>> / <<<)
- * - 弯道加密猫眼反光柱（白杆 + 橙红反光头）
- * - 多层次深暗雨夜针叶杉木林 + 路侧暗灌木丛 + 连续起伏远山山脊环幕
- * - 暖橙钠灯双臂灯柱 + 湿滑山道纵向暖橙倒影光池
+ * 秋名山多段高低层次山道：
+ * - 山顶出发台（+15.5m）
+ * - 悬崖观景绝景弯（外侧视野彻底打开 + 俯瞰山下谷底远方万家灯火灯海！）
+ * - 深林连续发卡技术区（密林合围 + 黑黄 >>> 箭头牌 + 加密猫眼反光柱）
+ * - 山谷红色钢桁架大桥（跨谷桥体 + 钢桁架拱梁 + 桥墩 + 桥面暖灯）
+ * - 山腹暖橙隧道 + 宽阔回山爬坡冲刺弧
  */
-function buildAkinaProps(parent, lamps) {
+function buildAkinaProps(parent, lamps, concreteMat) {
+  const tr = MAPS.akina;
   const darkMetal = new THREE.MeshStandardMaterial({ color: 0x16222c, metalness: 0.74, roughness: 0.38 });
+  const trussRed = new THREE.MeshStandardMaterial({ color: 0x7c2224, metalness: 0.52, roughness: 0.42 });
   const trunkMat = new THREE.MeshBasicMaterial({ color: 0x0a1116 });
-  // 深墨雨夜针叶林色调（高对比深暗剪影，摆脱廉价明亮塑料绿圆锥！）
   const pineLow = new THREE.MeshBasicMaterial({ color: 0x07131a });
   const pineMid = new THREE.MeshBasicMaterial({ color: 0x0b1c24 });
   const pineTop = new THREE.MeshBasicMaterial({ color: 0x102730 });
   const bushMat = new THREE.MeshBasicMaterial({ color: 0x08161d });
-  const len = MAPS.akina.trackLength;
-  const rh = MAPS.akina.roadHalf;
+  const len = tr.trackLength;
 
-  // 山谷深色底面
   const valleyFloor = new THREE.Mesh(
-    new THREE.PlaneGeometry(1600, 1600),
+    new THREE.PlaneGeometry(1800, 1800),
     new THREE.MeshBasicMaterial({ color: 0x040a11 })
   );
   valleyFloor.rotation.x = -Math.PI / 2;
-  valleyFloor.position.set(145, -11, 55);
+  valleyFloor.position.set(145, -18, 55);
   parent.add(valleyFloor);
 
-  // 两层连绵起伏远山山脊轮廓
-  createMountainRidgeRing(parent, 350, -14, 28, 86, 0x0a1622, 1.1);
-  createMountainRidgeRing(parent, 445, -16, 48, 128, 0x07101a, 3.7);
+  createMountainRidgeRing(parent, 360, -18, 34, 96, 0x0a1622, 1.1);
+  createMountainRidgeRing(parent, 460, -20, 56, 138, 0x07101a, 3.7);
 
-  // 多层自然错落雨夜杉木林 + 路侧低矮暗灌木丛（偏心多冠叠合，告别整齐几何三角锥）
+  // 远方群马山下温泉街万家灯火（120..300m 远距精致微光星海 + 淡暖低谷城市辉光，绝不显块状！）
+  const obj = new THREE.Object3D();
+  obj.rotation.order = 'YXZ';
+  const townMats = [];
+  const townCols = [];
+  const townPalette = [0xffbf6b, 0xffe4a8, 0x9ce2ff, 0xff944a, 0xffd27a];
+  const townHaloMat = new THREE.SpriteMaterial({ map: glowTexture(), color: 0xffa855, transparent: true, opacity: 0.24, depthWrite: false, blending: THREE.AdditiveBlending, fog: false });
+  for (const [oStart, oEnd] of tr.overlooks) {
+    for (let i = 0; i < 420; i++) {
+      const sPick = oStart + rnd() * (oEnd - oStart) * 1.15;
+      const pO = roadAt(sPick, 'akina');
+      const outDist = 120 + rnd() * 185;
+      const tx = pO.x - pO.rightX * outDist + (rnd() - 0.5) * 32;
+      const tz = pO.z - pO.rightZ * outDist + (rnd() - 0.5) * 32;
+      if (minDistanceToTrackXZ(tx, tz, 'akina') < 85) continue;
+      const slopeLift = (outDist - 120) * 0.055;
+      const ty = pO.y - 6.5 + slopeLift + (rnd() - 0.5) * 5.2;
+      obj.position.set(tx, ty, tz);
+      obj.rotation.set(0, rnd() * 3.14, 0);
+      const sz = 0.36 + rnd() * 0.56;
+      obj.scale.set(sz * 1.45, sz * 0.65, sz);
+      obj.updateMatrix();
+      townMats.push(obj.matrix.clone());
+      townCols.push(new THREE.Color(townPalette[Math.floor(rnd() * townPalette.length)]));
+      if (i % 24 === 0) {
+        const sp = new THREE.Sprite(townHaloMat);
+        sp.scale.set(22 + rnd() * 18, 8 + rnd() * 6, 1);
+        sp.position.set(tx, ty + 0.5, tz);
+        parent.add(sp);
+      }
+    }
+  }
+  const unitBox = new THREE.BoxGeometry(1, 1, 1);
+  const unitPlane = new THREE.PlaneGeometry(1, 1);
+  makeInstanced(parent, unitBox, new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false, fog: false }), townMats, townCols);
+
+  // 山谷红色钢桁架大桥（tr.bridges 区段：跨谷视觉地标！箱梁下沉且跟坡度贴合）
+  const bridgeDeckMats = [], bridgePierMats = [], bridgePostMats = [], bridgeTopMats = [], bridgeDiagMats = [];
+  for (const [bStart, bEnd] of tr.bridges) {
+    for (let s = bStart; s <= bEnd; s += 8) {
+      const p = roadAt(s, 'akina');
+      const rh = p.roadHalf;
+      const pitch = Math.asin(THREE.MathUtils.clamp(p.slope, -0.35, 0.35));
+      obj.position.set(p.x, p.y - 0.98, p.z);
+      obj.rotation.set(pitch, p.heading, 0);
+      obj.scale.set((rh + 1.05) * 2, 1.25, 8.4);
+      obj.updateMatrix();
+      bridgeDeckMats.push(obj.matrix.clone());
+
+      // 两侧红色钢桁架立柱 + 顶横梁 + 斜撑
+      for (const side of [-1, 1]) {
+        const bx = p.x + p.rightX * side * (rh + 0.72);
+        const bz = p.z + p.rightZ * side * (rh + 0.72);
+        obj.position.set(bx, p.y + 3.4, bz);
+        obj.rotation.set(0, p.heading, 0);
+        obj.scale.set(0.32, 6.8, 0.32);
+        obj.updateMatrix();
+        bridgePostMats.push(obj.matrix.clone());
+
+        obj.position.set(bx, p.y + 6.75, bz);
+        obj.scale.set(0.28, 0.32, 8.2);
+        obj.updateMatrix();
+        bridgeTopMats.push(obj.matrix.clone());
+
+        obj.position.set(bx, p.y + 3.4, bz);
+        obj.rotation.set(0.68, p.heading, 0);
+        obj.scale.set(0.18, 8.6, 0.18);
+        obj.updateMatrix();
+        bridgeDiagMats.push(obj.matrix.clone());
+      }
+      // 顶部横向联结梁
+      obj.position.set(p.x, p.y + 6.75, p.z);
+      obj.rotation.set(0, p.heading, 0);
+      obj.scale.set((rh + 0.8) * 2, 0.28, 0.3);
+      obj.updateMatrix();
+      bridgeTopMats.push(obj.matrix.clone());
+
+      // 桥墩直落深谷
+      if (Math.floor((s - bStart) / 8) % 3 === 0) {
+        const ph = Math.max(4, p.y + 18);
+        obj.position.set(p.x, p.y - 1.2 - ph * 0.5, p.z);
+        obj.rotation.set(0, p.heading, 0);
+        obj.scale.set(2.6, ph, 2.2);
+        obj.updateMatrix();
+        bridgePierMats.push(obj.matrix.clone());
+      }
+    }
+  }
+  makeInstanced(parent, unitBox, concreteMat, bridgeDeckMats);
+  makeInstanced(parent, unitBox, concreteMat, bridgePierMats);
+  makeInstanced(parent, unitBox, trussRed, bridgePostMats);
+  makeInstanced(parent, unitBox, trussRed, bridgeTopMats);
+  makeInstanced(parent, unitBox, trussRed, bridgeDiagMats);
+
+  // 多层自然错落杉木林（在悬崖观景段外侧 side=-1 主动留空打开俯瞰视野，在密林区加密形成强对比！）
   const trunkGeo = new THREE.CylinderGeometry(0.11, 0.24, 1.8, 5);
   const coneLow = new THREE.ConeGeometry(1.55, 2.8, 7);
   const coneMid = new THREE.ConeGeometry(1.18, 2.5, 7);
   const coneTop = new THREE.ConeGeometry(0.78, 2.2, 7);
   const bushGeo = new THREE.DodecahedronGeometry(1.0, 0);
-  const obj = new THREE.Object3D();
 
   const trunkMats = [], lowMats = [], midMats = [], topMats = [], bushMats = [];
   for (let s = 3; s < len; s += 3.8) {
+    if (isInBridge(s, 'akina')) continue;
+    const pAt = roadAt(s, 'akina');
+    const rh = pAt.roadHalf;
+    const onOverlook = isInOverlook(s, 'akina');
     for (const side of [-1, 1]) {
-      if (rnd() < 0.2) continue;
-      // 靠山外侧多放树，近处加灌木增加纵深密度
-      const dist = 10.6 + rnd() * 34;
-      if (isInTunnel(s, 'akina') && dist < 18) continue;
+      // 悬崖观景段：外侧（左侧 -1）不放树，彻底打开悬崖灯海绝景视野！
+      if (onOverlook && side === -1) continue;
+      if (rnd() < (pAt.zoneId === 'forest' ? 0.1 : 0.22)) continue;
+      const dist = rh + 4.4 + rnd() * 32;
+      if (isInTunnel(s, 'akina') && dist < rh + 12) continue;
       const p = roadPos(s + (rnd() - 0.5) * 4.0, side * dist, -0.4, 'akina');
-      if (minDistanceToTrackXZ(p.x, p.z, 'akina') < rh + 3.6) continue;
+      if (minDistanceToTrackXZ(p.x, p.z, 'akina') < rh + 3.8) continue;
 
       const sz = 0.85 + rnd() * 1.9;
-      const leanX = (rnd() - 0.5) * 0.14;
-      const leanZ = (rnd() - 0.5) * 0.14;
-      const rotY = rnd() * 6.28;
-
-      obj.rotation.set(leanX, rotY, leanZ);
+      obj.rotation.set((rnd() - 0.5) * 0.14, rnd() * 6.28, (rnd() - 0.5) * 0.14);
       obj.scale.set(sz * (0.9 + rnd() * 0.25), sz * (0.95 + rnd() * 0.35), sz * (0.9 + rnd() * 0.25));
       obj.position.set(p.x, p.y + 0.9 * sz, p.z); obj.updateMatrix(); trunkMats.push(obj.matrix.clone());
       obj.position.set(p.x + (rnd() - 0.5) * 0.35, p.y + 2.3 * sz, p.z + (rnd() - 0.5) * 0.35); obj.updateMatrix(); lowMats.push(obj.matrix.clone());
       obj.position.set(p.x + (rnd() - 0.5) * 0.28, p.y + 3.8 * sz, p.z + (rnd() - 0.5) * 0.28); obj.updateMatrix(); midMats.push(obj.matrix.clone());
       obj.position.set(p.x + (rnd() - 0.5) * 0.2, p.y + 5.1 * sz, p.z + (rnd() - 0.5) * 0.2); obj.updateMatrix(); topMats.push(obj.matrix.clone());
 
-      // 路边近景低矮灌木丛填补林下缝隙
-      if (dist < 18 && rnd() > 0.45) {
-        const bp = roadPos(s, side * (rh + 2.8 + rnd() * 4.5), 0.35, 'akina');
+      if (dist < rh + 12 && rnd() > 0.42) {
+        const bp = roadPos(s, side * (rh + 2.8 + rnd() * 4.2), 0.35, 'akina');
         if (minDistanceToTrackXZ(bp.x, bp.z, 'akina') > rh + 2.2) {
           obj.position.copy(bp);
           obj.rotation.set(0, rnd() * 6.28, 0);
@@ -989,47 +1285,40 @@ function buildAkinaProps(parent, lamps) {
   makeInstanced(parent, coneTop, pineTop, topMats);
   makeInstanced(parent, bushGeo, bushMat, bushMats);
 
-  // 靠山侧真实带泄水孔与砌块接缝的混凝土挡土墙 + 顶部防落石护栏立柱
+  // 靠山侧挡土墙（观景段改在右侧靠山面，桥面/隧道不放挡土墙，视觉逻辑严密！）
   const retainTex = createRetainingWallTexture();
-  const retainMat = new THREE.MeshStandardMaterial({
-    map: retainTex,
-    roughness: 0.88,
-    metalness: 0.06,
-  });
-  const wallGeo = new THREE.BoxGeometry(1.25, 4.2, 8.6);
+  const retainMat = new THREE.MeshStandardMaterial({ map: retainTex, roughness: 0.88, metalness: 0.06 });
+  const wallGeo = new THREE.BoxGeometry(1.25, 4.4, 8.6);
   const fencePostGeo = new THREE.BoxGeometry(0.1, 1.4, 0.1);
-  const wallMats = [];
-  const fenceMats = [];
+  const wallMats = [], fenceMats = [];
   for (let s = 4; s < len; s += 8) {
-    if (isInTunnel(s, 'akina')) continue;
+    if (isInTunnel(s, 'akina') || isInBridge(s, 'akina')) continue;
     const p = roadAt(s, 'akina');
-    obj.position.set(p.x - p.rightX * (rh + 2.3), p.y + 1.85, p.z - p.rightZ * (rh + 2.3));
+    const wallSide = isInOverlook(s, 'akina') ? 1 : -1;
+    obj.position.set(p.x + p.rightX * wallSide * (p.roadHalf + 2.3), p.y + 1.9, p.z + p.rightZ * wallSide * (p.roadHalf + 2.3));
     obj.rotation.set(0, p.heading, 0);
     obj.scale.set(1, 1, 1);
     obj.updateMatrix();
     wallMats.push(obj.matrix.clone());
 
-    obj.position.set(p.x - p.rightX * (rh + 1.85), p.y + 4.45, p.z - p.rightZ * (rh + 1.85));
+    obj.position.set(p.x + p.rightX * wallSide * (p.roadHalf + 1.85), p.y + 4.5, p.z + p.rightZ * wallSide * (p.roadHalf + 1.85));
     obj.updateMatrix();
     fenceMats.push(obj.matrix.clone());
   }
   makeInstanced(parent, wallGeo, retainMat, wallMats);
   makeInstanced(parent, fencePostGeo, darkMetal, fenceMats);
 
-  // 超高辨识度日本山道黑黄弯道箭头指示牌 (>>> / <<<) — 合批 InstancedMesh
+  // 成组黑黄弯道箭头指示牌 (>>> / <<<)
   const chevRightMat = new THREE.MeshBasicMaterial({ map: createChevronBoardTexture(true), toneMapped: false, side: THREE.DoubleSide });
   const chevLeftMat = new THREE.MeshBasicMaterial({ map: createChevronBoardTexture(false), toneMapped: false, side: THREE.DoubleSide });
-  const chevPostMats = [];
-  const chevRightMats = [];
-  const chevLeftMats = [];
+  const chevPostMats = [], chevRightMats = [], chevLeftMats = [];
   for (let s = 10; s < len; s += 11) {
-    if (isInTunnel(s, 'akina')) continue;
+    if (isInTunnel(s, 'akina') || isInBridge(s, 'akina')) continue;
     const p = roadAt(s, 'akina');
     if (Math.abs(p.curvature) < 0.0076) continue;
     const isRightTurn = p.curvature < 0;
     const outerSide = isRightTurn ? -1 : 1;
-    const bp = roadPos(s, outerSide * (rh + 1.15), 0, 'akina');
-
+    const bp = roadPos(s, outerSide * (p.roadHalf + 1.15), 0, 'akina');
     obj.position.set(bp.x, bp.y + 1.25, bp.z);
     obj.rotation.set(0, p.heading, 0);
     obj.scale.set(0.1, 2.5, 0.1);
@@ -1043,28 +1332,23 @@ function buildAkinaProps(parent, lamps) {
     if (isRightTurn) chevRightMats.push(obj.matrix.clone());
     else chevLeftMats.push(obj.matrix.clone());
   }
-  const unitBox = new THREE.BoxGeometry(1, 1, 1);
-  const unitPlane = new THREE.PlaneGeometry(1, 1);
   makeInstanced(parent, unitBox, darkMetal, chevPostMats);
   makeInstanced(parent, unitPlane, chevRightMat, chevRightMats);
   makeInstanced(parent, unitPlane, chevLeftMat, chevLeftMats);
 
-  // 弯道加密白色猫眼反光柱（Delineator Posts）
-  const delinPoleMats = [];
-  const delinTipMats = [];
+  // 弯道加密猫眼反光柱
+  const delinPoleMats = [], delinTipMats = [];
   for (let s = 6; s < len; s += 6) {
-    if (isInTunnel(s, 'akina')) continue;
+    if (isInTunnel(s, 'akina') || isInBridge(s, 'akina')) continue;
     const p = roadAt(s, 'akina');
-    const dense = Math.abs(p.curvature) >= 0.0075;
-    if (!dense && s % 18 !== 0) continue;
+    if (Math.abs(p.curvature) < 0.0075 && s % 18 !== 0) continue;
     for (const side of [-1, 1]) {
-      const bp = roadPos(s, side * (rh + 0.62), 0, 'akina');
+      const bp = roadPos(s, side * (p.roadHalf + 0.62), 0, 'akina');
       obj.position.set(bp.x, bp.y + 0.56, bp.z);
       obj.rotation.set(0, p.heading, 0);
       obj.scale.set(0.08, 1.12, 0.08);
       obj.updateMatrix();
       delinPoleMats.push(obj.matrix.clone());
-
       obj.position.set(bp.x, bp.y + 1.05, bp.z);
       obj.scale.set(0.11, 0.18, 0.11);
       obj.updateMatrix();
@@ -1074,28 +1358,22 @@ function buildAkinaProps(parent, lamps) {
   makeInstanced(parent, unitBox, new THREE.MeshStandardMaterial({ color: 0xc2d0d8, roughness: 0.5 }), delinPoleMats);
   makeInstanced(parent, unitBox, new THREE.MeshBasicMaterial({ color: 0xff9a38, toneMapped: false }), delinTipMats);
 
-  // 暖橙色山道钠灯 + 路面柔和纵向倒影光池（全部 InstancedMesh）
-  const poleMats = [];
-  const armMats = [];
-  const bulbMats = [];
-  const poolMats = [];
+  // 暖橙钠灯 + 湿滑山道纵向暖橙倒影光池
+  const poleMats = [], armMats = [], bulbMats = [], poolMats = [];
   const haloMat = new THREE.SpriteMaterial({ map: glowTexture(), color: 0xffa44a, transparent: true, opacity: 0.84, depthWrite: false, blending: THREE.AdditiveBlending });
-
-  for (let s = 26; s < len - 14; s += 50) {
+  for (let s = 26; s < len - 14; s += 48) {
     if (isInTunnel(s, 'akina')) continue;
-    const side = Math.floor(s / 50) % 2 === 0 ? 1 : -1;
+    const side = Math.floor(s / 48) % 2 === 0 ? 1 : -1;
     const p = roadAt(s, 'akina');
-    const base = roadPos(s, side * (rh + 1.6), 0, 'akina');
-
+    const rh = p.roadHalf;
+    const base = roadPos(s, side * (rh + 1.5), 0, 'akina');
     obj.position.set(base.x, base.y + 3.45, base.z);
     obj.rotation.set(0, p.heading, 0);
     obj.scale.set(0.13, 6.9, 0.13);
     obj.updateMatrix();
     poleMats.push(obj.matrix.clone());
 
-    const armX = base.x - p.rightX * side * 1.1;
-    const armZ = base.z - p.rightZ * side * 1.1;
-    obj.position.set(armX, base.y + 6.82, armZ);
+    obj.position.set(base.x - p.rightX * side * 1.1, base.y + 6.82, base.z - p.rightZ * side * 1.1);
     obj.scale.set(2.2, 0.12, 0.12);
     obj.updateMatrix();
     armMats.push(obj.matrix.clone());
@@ -1113,8 +1391,7 @@ function buildAkinaProps(parent, lamps) {
     halo.position.set(bulbX, bulbY, bulbZ);
     parent.add(halo);
 
-    // 地面暖橙钠灯纵向湿路倒影光池
-    const pp = roadPos(s, side * (rh - 2.6), 0.036, 'akina');
+    const pp = roadPos(s, side * (rh - 2.4), 0.036, 'akina');
     obj.position.copy(pp);
     obj.rotation.set(-Math.PI / 2, 0, p.heading);
     obj.scale.set(4.2, 20, 1);
@@ -1147,17 +1424,14 @@ export function createWorld(scene, renderer, mapId = activeMapId, quality = 'hig
   resetSeed(mapId === 'shibuya' ? 91234 : 48721);
   const isShibuya = mapId === 'shibuya';
   const cfg = MAPS[mapId];
-  const rh = cfg.roadHalf;
   const len = cfg.trackLength;
 
   const worldGroup = new THREE.Group();
   scene.add(worldGroup);
 
-  // 高对比度克制雨夜底色与薄雾（绝不糊成一团）
   scene.background = new THREE.Color(isShibuya ? 0x040711 : 0x050c16);
-  scene.fog = new THREE.FogExp2(isShibuya ? 0x060a16 : 0x06101c, isShibuya ? 0.0054 : 0.0074);
+  scene.fog = new THREE.FogExp2(isShibuya ? 0x060a16 : 0x06101c, isShibuya ? 0.0052 : 0.007);
 
-  // 定制冷峻雨夜 PMREM（保持车漆锐利反光，同时杜绝把沥青路面染黄发紫）
   const activeEnvMap = createNightEnvMap(renderer, isShibuya);
   if (activeEnvMap) scene.environment = activeEnvMap;
 
@@ -1173,29 +1447,33 @@ export function createWorld(scene, renderer, mapId = activeMapId, quality = 'hig
   const gutterMat = new THREE.MeshStandardMaterial({ color: isShibuya ? 0x121824 : 0x13222c, roughness: 0.14, metalness: 0.55, envMapIntensity: 1.35, side: THREE.DoubleSide });
 
   if (!isShibuya) {
-    roadRibbon(worldGroup, -(rh + 3.4), -(rh + 0.2), shoulderMat, -0.14, 3.5, 10, 10, mapId);
-    roadRibbon(worldGroup, rh + 0.2, rh + 3.4, shoulderMat, -0.14, 3.5, 10, 10, mapId);
+    const notBridge = (p) => !isInBridge(p.s, 'akina');
+    roadRibbonVar(worldGroup, (p) => [-(p.roadHalf + 3.4), -(p.roadHalf + 0.2)], shoulderMat, -0.14, 3.5, 10, 10, mapId, notBridge);
+    roadRibbonVar(worldGroup, (p) => [p.roadHalf + 0.2, p.roadHalf + 3.4], shoulderMat, -0.14, 3.5, 10, 10, mapId, notBridge);
   }
-  roadRibbon(worldGroup, -rh, rh, asphaltMat, 0.015, 2.0, rh * 2, 14, mapId);
+  roadRibbonVar(worldGroup, (p) => [-p.roadHalf, p.roadHalf], asphaltMat, 0.015, 2.0, 14, 14, mapId);
 
   for (const side of [-1, 1]) {
-    const inner = side * (rh - 1.1), outer = side * (rh - 0.2);
-    roadRibbon(worldGroup, Math.min(inner, outer), Math.max(inner, outer), gutterMat, 0.022, 2.5, 2, 8, mapId);
-    const edgeLine = side < 0 ? [-(rh - 1.04), -(rh - 1.18)] : [rh - 1.18, rh - 1.04];
-    roadRibbon(worldGroup, edgeLine[0], edgeLine[1], edgeMat, 0.036, 3.0, 2, 10, mapId);
-    const curbRange = side < 0 ? [-(rh + 0.25), -(rh - 0.2)] : [rh - 0.2, rh + 0.25];
-    roadRibbon(worldGroup, curbRange[0], curbRange[1], concreteMat, 0.082, 3.0, 2, 8, mapId);
+    roadRibbonVar(
+      worldGroup,
+      (p) => (side < 0 ? [-(p.roadHalf - 0.2), -(p.roadHalf - 1.1)] : [p.roadHalf - 1.1, p.roadHalf - 0.2]),
+      gutterMat, 0.022, 2.5, 2, 8, mapId
+    );
+    roadRibbonVar(
+      worldGroup,
+      (p) => (side < 0 ? [-(p.roadHalf - 1.04), -(p.roadHalf - 1.18)] : [p.roadHalf - 1.18, p.roadHalf - 1.04]),
+      edgeMat, 0.036, 3.0, 2, 10, mapId
+    );
+    roadRibbonVar(
+      worldGroup,
+      (p) => (side < 0 ? [-(p.roadHalf + 0.25), -(p.roadHalf - 0.2)] : [p.roadHalf - 0.2, p.roadHalf + 0.25]),
+      concreteMat, 0.082, 3.0, 2, 8, mapId
+    );
   }
 
-  // 波纹钢护栏（W-beam 金属质感贴图）与猫眼反光块
-  const railOffset = rh + 0.42;
+  // 波纹钢护栏（紧贴动态可变路宽 p.roadHalf！）
   const railTex = createGuardrailTexture();
-  const railMat = new THREE.MeshStandardMaterial({
-    map: railTex,
-    metalness: 0.72,
-    roughness: 0.34,
-    envMapIntensity: 1.1,
-  });
+  const railMat = new THREE.MeshStandardMaterial({ map: railTex, metalness: 0.72, roughness: 0.34, envMapIntensity: 1.1 });
   const postMat = new THREE.MeshStandardMaterial({ color: 0x4c5d6b, metalness: 0.75, roughness: 0.38 });
   const postStep = 6;
   const postSteps = Math.floor(len / postStep);
@@ -1207,24 +1485,28 @@ export function createWorld(scene, renderer, mapId = activeMapId, quality = 'hig
   for (let i = 0; i < postSteps; i++) {
     const s = (i / postSteps) * len;
     const sNext = (((i + 1) % postSteps) / postSteps) * len;
-    if (isShibuya && isInCrossing(s, 'shibuya', 18)) continue;
-    const nextInCross = isShibuya && isInCrossing(sNext, 'shibuya', 18);
+    if (isShibuya && (isInCrossing(s, 'shibuya', 20) || isInElevated(s, 'shibuya'))) continue;
+    const pCur = roadAt(s, mapId);
+    const pNxt = roadAt(sNext, mapId);
+    const nextSkip = isShibuya && (isInCrossing(sNext, 'shibuya', 20) || isInElevated(sNext, 'shibuya'));
     for (const side of [-1, 1]) {
-      dummy.position.copy(roadPos(s, side * railOffset, 0.49, mapId));
-      dummy.rotation.set(0, roadAt(s, mapId).heading, 0);
+      const rCur = pCur.roadHalf + 0.42;
+      const rNxt = pNxt.roadHalf + 0.42;
+      dummy.position.copy(roadPos(s, side * rCur, 0.49, mapId));
+      dummy.rotation.set(0, pCur.heading, 0);
       dummy.scale.set(1, 1, 1); dummy.updateMatrix();
-      postMesh.setMatrixAt(pi++, dummy.matrix);
-      if (!nextInCross) {
+      if (pi < postMesh.count) postMesh.setMatrixAt(pi++, dummy.matrix);
+      if (!nextSkip) {
         railSegs.push({
-          a: roadPos(s, side * (railOffset - 0.08), 0.74, mapId),
-          b: roadPos(sNext, side * (railOffset - 0.08), 0.74, mapId),
+          a: roadPos(s, side * (rCur - 0.08), 0.74, mapId),
+          b: roadPos(sNext, side * (rNxt - 0.08), 0.74, mapId),
         });
       }
     }
   }
   postMesh.count = pi; postMesh.computeBoundingSphere(); worldGroup.add(postMesh);
 
-  const rails = new THREE.InstancedMesh(new THREE.BoxGeometry(0.12, 0.32, 1), railMat, railSegs.length);
+  const rails = new THREE.InstancedMesh(new THREE.BoxGeometry(0.12, 0.32, 1), railMat, Math.max(1, railSegs.length));
   railSegs.forEach(({ a, b }, i) => {
     const delta = b.clone().sub(a);
     dummy.position.copy(a).add(b).multiplyScalar(0.5);
@@ -1233,36 +1515,40 @@ export function createWorld(scene, renderer, mapId = activeMapId, quality = 'hig
     dummy.updateMatrix();
     rails.setMatrixAt(i, dummy.matrix);
   });
+  rails.count = railSegs.length;
   rails.computeBoundingSphere(); worldGroup.add(rails);
 
-  // 克制的护栏猫眼反光块（涩谷冷红/暖橙，秋名山经典亮橙）
   const catEyeMat = new THREE.MeshBasicMaterial({ color: isShibuya ? 0xff4c6b : 0xff9d3a, toneMapped: false });
   const reflMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(0.08, 0.12, 0.32), catEyeMat, Math.floor(len / 10) * 2 + 8);
   let ri = 0;
   for (let s = 5; s < len; s += 10) {
-    if (isShibuya && isInCrossing(s, 'shibuya', 18)) continue;
+    if (isShibuya && isInCrossing(s, 'shibuya', 20)) continue;
+    const pCur = roadAt(s, mapId);
     for (const side of [-1, 1]) {
-      dummy.position.copy(roadPos(s, side * (railOffset - 0.14), 0.92, mapId));
-      dummy.rotation.set(0, roadAt(s, mapId).heading, 0);
+      dummy.position.copy(roadPos(s, side * (pCur.roadHalf + 0.28), 0.92, mapId));
+      dummy.rotation.set(0, pCur.heading, 0);
       dummy.scale.set(1, 1, 1); dummy.updateMatrix();
       if (ri < reflMesh.count) reflMesh.setMatrixAt(ri++, dummy.matrix);
     }
   }
   reflMesh.count = ri; reflMesh.computeBoundingSphere(); worldGroup.add(reflMesh);
 
-  // 车道标线：赛博涩谷为双黄中线 + 两侧虚线分隔（四车道东京大道），秋名山为经典中央白虚线
+  // 车道标线
   if (isShibuya) {
     const yellowLineMat = new THREE.MeshBasicMaterial({ color: 0xe8b238, side: THREE.DoubleSide });
-    roadRibbon(worldGroup, -0.22, -0.09, yellowLineMat, 0.038, 3.0, 1, 10, mapId);
-    roadRibbon(worldGroup, 0.09, 0.22, yellowLineMat, 0.038, 3.0, 1, 10, mapId);
+    const notCross = (p) => !isInCrossing(p.s, 'shibuya', 16);
+    roadRibbonVar(worldGroup, () => [-0.22, -0.09], yellowLineMat, 0.038, 3.0, 1, 10, mapId, notCross);
+    roadRibbonVar(worldGroup, () => [0.09, 0.22], yellowLineMat, 0.038, 3.0, 1, 10, mapId, notCross);
 
     const laneDash = new THREE.InstancedMesh(new THREE.BoxGeometry(0.1, 0.016, 3.4), new THREE.MeshBasicMaterial({ color: 0xdce6ee }), Math.floor(len / 10) * 2 + 8);
     let ldi = 0;
     for (let s = 5; s < len; s += 10) {
-      if (isInCrossing(s, 'shibuya', 20)) continue;
-      for (const laneOff of [-3.65, 3.65]) {
+      if (isInCrossing(s, 'shibuya', 22)) continue;
+      const pCur = roadAt(s, mapId);
+      const lane = Math.min(3.65, pCur.roadHalf * 0.48);
+      for (const laneOff of [-lane, lane]) {
         dummy.position.copy(roadPos(s, laneOff, 0.038, mapId));
-        dummy.rotation.set(0, roadAt(s, mapId).heading, 0);
+        dummy.rotation.set(0, pCur.heading, 0);
         dummy.scale.set(1, 1, 1); dummy.updateMatrix();
         if (ldi < laneDash.count) laneDash.setMatrixAt(ldi++, dummy.matrix);
       }
@@ -1280,18 +1566,21 @@ export function createWorld(scene, renderer, mapId = activeMapId, quality = 'hig
     dashes.count = di; dashes.computeBoundingSphere(); worldGroup.add(dashes);
   }
 
-  // 积水高光区
   const puddleZones = [];
   for (let s = 18; s < len; s += 10) {
     if (rnd() > 0.56) continue;
-    puddleZones.push({ s, off: (rnd() - 0.5) * (rh * 1.3), halfW: 1.45, halfL: 3.6 });
+    const rh = roadAt(s, mapId).roadHalf;
+    puddleZones.push({ s, off: (rnd() - 0.5) * (rh * 1.2), halfW: 1.45, halfL: 3.6 });
   }
 
   const lamps = [];
   let signalCtrl = null;
-  if (isShibuya) signalCtrl = buildShibuyaCity(worldGroup, lamps);
-  else buildAkinaProps(worldGroup, lamps);
+  if (isShibuya) signalCtrl = buildShibuyaCity(worldGroup, lamps, concreteMat);
+  else buildAkinaProps(worldGroup, lamps, concreteMat);
   createTunnels(worldGroup, lamps, mapId, concreteMat);
+
+  // 玩法核心引导层：最佳走线 + 弯心 Apex 发光标靶 + 路段 Boost Pads 加速带
+  const guides = buildGameplayGuides(worldGroup, mapId);
 
   createStartFinishGantry(
     worldGroup,
@@ -1319,8 +1608,37 @@ export function createWorld(scene, renderer, mapId = activeMapId, quality = 'hig
     return false;
   }
 
+  /** 检测车辆是否命中弯心 Apex 贴弯区 */
+  function findApexHit(sPos, offPos) {
+    const list = cfg.apexes;
+    for (let i = 0; i < list.length; i++) {
+      const a = list[i];
+      if (Math.abs(signedTrackDelta(sPos, a.s, len)) <= 9.5) {
+        const rh = roadAt(a.s, mapId).roadHalf;
+        const innerDist = rh - a.side * offPos;
+        if (innerDist <= 3.15 && innerDist >= 0.4) return a;
+      }
+    }
+    return null;
+  }
+
+  /** 检测车辆是否碾过路段加速带（Boost Pad） */
+  function findBoostPadHit(sPos, offPos) {
+    const list = cfg.boostPads;
+    for (let i = 0; i < list.length; i++) {
+      const pad = list[i];
+      if (Math.abs(signedTrackDelta(sPos, pad.s, len)) <= pad.halfL && Math.abs(offPos - pad.offset) <= pad.halfW + 0.65) {
+        return pad;
+      }
+    }
+    return null;
+  }
+
   return {
     isOnPuddle,
+    findApexHit,
+    findBoostPadHit,
+    setRacingLineVisible: guides.setRacingLineVisible,
     getSignalState() {
       if (!signalCtrl) return { active: false, state: 'none', crossS: -1, remaining: 0 };
       const rem = signalCtrl.state === 'green' ? 5.5 - signalCtrl.cycle : signalCtrl.state === 'yellow' ? 7.0 - signalCtrl.cycle : 11.0 - signalCtrl.cycle;
@@ -1329,6 +1647,7 @@ export function createWorld(scene, renderer, mapId = activeMapId, quality = 'hig
     setQuality(q) { currentQuality = q; },
     updateLights(s, dt = 0.016) {
       uTime.value += dt;
+      guides.pulse(uTime.value);
       if (signalCtrl) {
         signalCtrl.cycle = (signalCtrl.cycle + dt) % 11;
         const c = signalCtrl.cycle;
@@ -1368,7 +1687,7 @@ export function createWorld(scene, renderer, mapId = activeMapId, quality = 'hig
           const fade = Math.max(0, 1 - item.dist / 145);
           light.position.copy(item.lamp.point);
           light.color.setHex(item.lamp.color || 0xffae66);
-          light.intensity = (item.lamp.isTunnel ? 48 : isShibuya ? 32 : 42) * fade * fade;
+          light.intensity = (item.lamp.isTunnel ? (isShibuya ? 62 : 48) : isShibuya ? 32 : 42) * fade * fade;
         } else {
           light.intensity = 0;
         }
@@ -1400,8 +1719,7 @@ export function createBeatGates(scene) {
   function rebuild(mapId = activeMapId) {
     if (mesh) { group.remove(mesh); mesh.geometry.dispose(); mesh = null; }
     const len = MAPS[mapId].trackLength;
-    const rh = MAPS[mapId].roadHalf;
-    const geo = new THREE.PlaneGeometry(rh * 1.78, 3.8);
+    const geo = new THREE.PlaneGeometry(12.2, 3.8);
     geo.rotateX(-Math.PI / 2);
     const max = Math.floor(len / 34) + 2;
     mesh = new THREE.InstancedMesh(geo, mat, max);

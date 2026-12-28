@@ -15,10 +15,10 @@
     <div class="ghost-delta hidden" id="ghostDelta">GHOST +0.0s</div>
     <div class="gimmick-hud hidden" id="gimmickHud"><span id="gimmickLabel">TOFU WATER</span><div class="gimmick-bar"><i id="gimmickFill" style="width:100%"></i></div><em id="gimmickVal">100%</em></div>
   </div>
-  <div class="corner"><div class="eyebrow">CIRCUIT MAP <span>コース図</span></div><canvas id="minimap" width="196" height="126"></canvas><div class="corner-name" id="cornerName">01 / 山顶起终点直道</div></div>
+  <div class="corner"><div class="eyebrow">CIRCUIT MAP <span>コース図</span></div><canvas id="minimap" width="196" height="126"></canvas><div class="zone-pill" id="zoneName">山顶起终点直道</div><div class="corner-name" id="cornerName">↑ 全油直道</div></div>
   <div class="combo" id="combo"><div class="combo-title"><span id="driftRank">DRIFT CHAIN</span><em id="exitChargeTag" class="exit-tag hidden">EXIT TURBO READY</em></div><div><span id="comboPoints">0000</span><em id="multiplier">×1.0</em></div><div class="combo-bar"><i id="comboBar"></i></div><small id="driftAngle">DRIFT ANGLE 00°</small></div>
   <div class="speed"><div class="speed-line"><span id="speedNum">000</span><div><b>KM/H</b><small>GEAR <span id="gear">1</span></small></div></div><div class="tach"><div id="tachFill"></div></div><div class="boost-row"><span id="nitroLabel">NITRO</span><div class="boost-bar"><i id="boostFill"></i></div></div><div class="speed-footer"><span>雨 NIGHT</span><span id="condition">WET ASPHALT</span></div></div>
-  <div class="control-hint">WASD 驾驶 &nbsp;·&nbsp; SPACE 手刹 &nbsp;·&nbsp; SHIFT 氮气 &nbsp;·&nbsp; L 关灯盲跑 &nbsp;·&nbsp; C 视角 &nbsp;·&nbsp; R 重开 &nbsp;·&nbsp; F3 性能</div>
+  <div class="control-hint">WASD 驾驶 &nbsp;·&nbsp; SPACE 手刹 &nbsp;·&nbsp; SHIFT 氮气 &nbsp;·&nbsp; G 走线 &nbsp;·&nbsp; L 关灯 &nbsp;·&nbsp; C 视角 &nbsp;·&nbsp; R 重开 &nbsp;·&nbsp; F3 性能</div>
   <div class="beat-strip hidden" id="beatStrip"><div class="beat-target"></div><i class="beat-tick l" id="beatL1"></i><i class="beat-tick r" id="beatR1"></i><i class="beat-tick l" id="beatL2"></i><i class="beat-tick r" id="beatR2"></i><span>128 BPM</span></div>
 </div>
 <div id="beatJudge" class="beat-judge"></div>
@@ -65,6 +65,7 @@
         </div>
         <div class="cfg-row">
           <span class="cfg-label">玩法</span>
+          <button class="chip selected" id="racingLineToggle" type="button">走线引导: 开</button>
           <button class="chip selected" id="gimmickToggle" type="button">车型机制: 开</button>
           <button class="chip" id="rhythmToggle" type="button">卡拍漂移: 关</button>
           <button class="chip" id="importGhostBtn" type="button">导入残影码</button>
