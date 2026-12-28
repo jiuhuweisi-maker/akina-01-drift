@@ -256,3 +256,51 @@ npm run preview
 | 车库亲录 AI 槽位标签与单删入口 | `docs/screenshots/qa_polish/qa_garage_rec_slots.png` |
 | 移动端 390×844 展开完整人机 + 亲录 + 改装菜单 | `docs/screenshots/qa_polish/qa_mobile_race_menu.png` |
 | 移动端 390×844 紧凑顶栏 + 与亲录 AI 吸尾流同屏 | `docs/screenshots/qa_polish/qa_mobile_play_hud.png` |
+
+
+---
+
+## Round 5.5：车头翘起根治 + 零卡顿电影级分叉落雷 + 进游戏即播 BGM
+
+### 本轮核心修复与优化
+
+1. **彻底根治加速 / 氮气 / 坡道时车头翘起（`src/main.js`）**
+   - 原因排查：此前纵向悬架俯仰上限高达 `+0.11 rad`（6.3°）且氮气点火赋予 `+0.92 rad/s` 剧烈抬头冲量，导致整个 `playerCar.shell`（含车轮）翘头拉孤轮，前轮离地约 25cm。
+   - 修复方案：
+     - 氮气点火冲击 `suspPitchVel` 收紧为 `+0.08` 并叠加 `suspHeaveVel -= 0.14` 贴地压低感；耗尽回落收紧为 `-0.12`。
+     - 纵向俯仰 `suspPitch` 严控在 **`[-0.022, +0.014] rad`**（抬头上限 `0.80°`、重刹点头 `1.25°`），横向侧倾收紧至 `±0.072 rad`，垂向微颠收紧至 `[-0.012, +0.022] m`。
+     - 玩家车与 AI 车坡度角均改由**前后车轴 3.2m 跨距精确高差**计算（`Math.atan2(pFront.y - pRear.y, 3.2) * cos(yaw - heading)`），保证秋名山陡坡与赛博涩谷高架引桥四轮紧贴地面。
+
+2. **零卡顿电影级写实分形落雷特效（`src/events.js`, `src/main.js`）**
+   - 消除卡顿根因：彻底移除劈雷瞬间的动态 `TubeGeometry` 重建/销毁、动态 `PointLight` 切换与 DOM `flashFx` 重绘；改为**初始化一次性预构建 4 套合批分形闪电模板池**，并在启动时调用 `eventManager.warmUp(renderer, camera)` 预编译 Shader 与上传纹理至 GPU，确保连第 1 道闪电也零分配、零编译卡顿。
+   - 写实视觉重构：
+     - 5 级中点位移高频自然锯齿主干 + 8 条黄金角分布树状分支 + 毛细二级细须叉 + 6 条路面放射爬行电弧，采用**连续无缝双正交丝带 + 横向高斯羽化贴图 + 顶点色末端自然淡出**，彻底告别硬边灯管感与落点实心法阵圆盘感；
+     - 配套高空雷云透光爆闪、落点炽白击穿核心、湿滑地面柔和反光池、自然三段回击频闪包络（首击强闪 → 瞬暗 → 二次回击抖动 → 余晖消散），并由 `renderer.toneMappingExposure` 驱动零开销环境曝光脉冲；
+     - 落雷前预警砍掉旧版科幻粗圆柱，升级为 4 道高斯羽化跳动静电前兆弧 + 蓄电云闪 + 缩圈警示环。
+
+3. **进游戏即播 BGM 与全程无缝续播（`src/audio.js`, `src/main.js`, `index.html`, `src/style.css`）**
+   - 页面加载完毕即调用 `audio.bootEarlyBgm()` 预加载并尝试自动播放《Tokyo Drift》（`bgmReadyState: 4`）；若浏览器首次自动播放策略拦截，主菜单顶栏自动浮现轻巧可点胶囊 `♪ 点击任意处开启 BGM`，用户首次点击菜单/选车/按键即 0 延迟起播并自动隐藏提示。
+   - 新增 `audio.setMenuAmbient(inMenu)`：主菜单与结算界面静音行驶引擎与路噪、保留车库柔和音量（`0.34`）播放 BGM；点火进入赛道平滑升至满燃音量（`0.46`）且**不重头切歌**；返回车库/完赛结算继续连贯播放不中断。
+
+### 实机硬测数据（已实测通过 · `vite preview` 1280×720）
+
+| 验收项目 | 实测结果 | 结论 |
+| --- | --- | --- |
+| 生产构建 `npm.cmd run build` | `17 modules transformed`，`1.08s` 零报错 | PASS |
+| 页面控制台报错 | `0 error` | PASS |
+| 全油门 + 氮气点火 232 帧（118→212 km/h） | `maxSuspPitch = +0.014 rad`（0.80°）、`minHeave = -0.0097m` | PASS（绝不翘头） |
+| 秋名山陡坡 / 涩谷首都高高架引桥（172~199 km/h） | 斜侧近景四轮紧贴坡面平行贴合 | PASS |
+| 连续 4 次劈雷 JS 触发耗时 | `0.1ms` / `0ms` / `0.1ms` / `0.1ms` | PASS（零分配） |
+| 连续 4 次劈雷 510 帧逐帧耗时 | `avg = 6.06ms`（**165 FPS**）、`p95 = 6.3ms`、`max = 6.8ms` | PASS（绝对零卡顿） |
+| 进游戏即播 BGM + 全程续播 | 首屏 `bgmReadyState = 4`，菜单首触即播（`1.80s`）→ 进赛道无缝续播（`3.39s`）→ 回车库不断（`11.38s`） | PASS |
+
+### 本轮实拍证据截图
+
+| 场景 | 截图路径 |
+| --- | --- |
+| 秋名山近距氮气爆发全油门贴地（144 km/h） | `docs/screenshots/round5_fix/car_nitro_flat.png` |
+| 秋名山悬崖观景弯坡道斜侧四轮贴地（172 km/h） | `docs/screenshots/round5_fix/car_slope_flat.png` |
+| 赛博涩谷首都高高架引桥上坡氮气贴地（199 km/h） | `docs/screenshots/round5_fix/car_shibuya_ramp_flat.png` |
+| 秋名山新版静电前兆弧预警 | `docs/screenshots/round5_fix/lightning_warn_v2.png` |
+| 秋名山新版电影级分叉闪电首击 + 雷云爆闪 + 湿滑路面反光 | `docs/screenshots/round5_fix/lightning_strike_v2.png` |
+| 秋名山新版闪电三段回击频闪余电帧 | `docs/screenshots/round5_fix/lightning_strike_v2_alt.png` |

@@ -136,6 +136,9 @@ export class AudioEngine {
     this.bgmGain = null;
     this.bgmAnalyser = null;
     this.bgmFreqData = null;
+    this.bgmNeedsUnlock = false;
+    this.menuAmbient = true;
+    this.onBgmStateChange = null;
     this.lastTargets = {};
   }
 
@@ -150,10 +153,116 @@ export class AudioEngine {
       beatOffset: this.beatOffset,
       bgmEnabled: this.bgmEnabled,
       bgmPlaying: !!(this.bgmEl && !this.bgmEl.paused),
+      bgmNeedsUnlock: this.bgmNeedsUnlock,
+      menuAmbient: this.menuAmbient,
       bgmTime: this.bgmEl ? Number(this.bgmEl.currentTime.toFixed(2)) : 0,
       bgmReadyState: this.bgmEl ? this.bgmEl.readyState : 0,
       lastTargets: { ...this.lastTargets },
     };
+  }
+
+  _notifyBgmChange() {
+    if (typeof this.onBgmStateChange === 'function') {
+      try { this.onBgmStateChange(); } catch {}
+    }
+  }
+
+  _targetBgmLevel() {
+    if (this.muted || !this.bgmEnabled) return 0;
+    return this.menuAmbient ? 0.34 : 0.46;
+  }
+
+  ensureBgmElement() {
+    if (this.bgmEl) return this.bgmEl;
+    try {
+      const bgm = new Audio('/audio/bgm-tokyo-drift.mp3');
+      bgm.loop = true;
+      bgm.preload = 'auto';
+      bgm.crossOrigin = 'anonymous';
+      bgm.volume = this._targetBgmLevel();
+      this.bgmEl = bgm;
+    } catch {}
+    return this.bgmEl;
+  }
+
+  /** 将已存在的 <audio> 一次性无缝接入 WebAudio（仅在 AudioContext 运行时接入，避免被挂起静音） */
+  _attachBgmToContext() {
+    if (!this.ctx || !this.compressor || this.bgmSource) return;
+    if (this.ctx.state !== 'running') return;
+    const bgm = this.ensureBgmElement();
+    if (!bgm) return;
+    try {
+      this.bgmSource = this.ctx.createMediaElementSource(bgm);
+      this.bgmGain = this.ctx.createGain();
+      this.bgmGain.gain.value = this._targetBgmLevel();
+      this.bgmAnalyser = this.ctx.createAnalyser();
+      this.bgmAnalyser.fftSize = 256;
+      this.bgmAnalyser.smoothingTimeConstant = 0.72;
+      this.bgmFreqData = new Uint8Array(this.bgmAnalyser.frequencyBinCount);
+      this.bgmSource.connect(this.bgmGain).connect(this.bgmAnalyser).connect(this.compressor);
+      // 接入 WebAudio 后由 bgmGain 统一控量，元素本身设为满幅避免双重衰减
+      bgm.volume = 1;
+    } catch {}
+  }
+
+  /** 刚进游戏（主菜单/车库界面）即立即尝试自动播放 BGM，拦截时自动等待首次交互秒开 */
+  bootEarlyBgm() {
+    const bgm = this.ensureBgmElement();
+    if (!bgm || !this.bgmEnabled || this.muted) return;
+    bgm.volume = this.bgmSource ? 1 : this._targetBgmLevel();
+    const p = bgm.play();
+    if (p && typeof p.then === 'function') {
+      p.then(() => {
+        this.bgmNeedsUnlock = false;
+        this._notifyBgmChange();
+      }).catch(() => {
+        this.bgmNeedsUnlock = true;
+        this._notifyBgmChange();
+      });
+    }
+  }
+
+  /** 首次用户交互解锁播放（菜单点任意按钮/选车/按键即无缝出声，且不误发引擎轰鸣） */
+  unlockBgm() {
+    if (!this.bgmEnabled || this.muted) return;
+    const bgm = this.ensureBgmElement();
+    if (!bgm) return;
+    if (this.ctx && this.ctx.state === 'suspended') {
+      this.ctx.resume().then(() => this._attachBgmToContext()).catch(() => {});
+    } else if (this.ctx && this.ctx.state === 'running') {
+      this._attachBgmToContext();
+    }
+    bgm.volume = this.bgmSource ? 1 : this._targetBgmLevel();
+    const p = bgm.play();
+    if (p && typeof p.then === 'function') {
+      p.then(() => {
+        this.bgmNeedsUnlock = false;
+        this._notifyBgmChange();
+      }).catch(() => {
+        this.bgmNeedsUnlock = true;
+        this._notifyBgmChange();
+      });
+    }
+  }
+
+  /** 切换车库菜单态 / 赛道行驶态：车库静掉引擎与路噪，保持 BGM 连续不断 */
+  setMenuAmbient(inMenu) {
+    this.menuAmbient = !!inMenu;
+    const targetBgm = this._targetBgmLevel();
+    if (this.bgmGain && this.ctx) {
+      this.bgmGain.gain.setTargetAtTime(targetBgm, this.ctx.currentTime, 0.14);
+    } else if (this.bgmEl) {
+      this.bgmEl.volume = targetBgm;
+    }
+    if (this.ctx) {
+      const t = this.ctx.currentTime;
+      if (this.sfxBus) {
+        this.sfxBus.gain.setTargetAtTime(this.menuAmbient ? 0 : 1, t, 0.08);
+      }
+      if (this.rainGain && this.menuAmbient) {
+        this.rainGain.gain.setTargetAtTime(0.04, t, 0.15);
+      }
+    }
   }
 
   setRhythmMode(enabled) {
@@ -162,23 +271,50 @@ export class AudioEngine {
 
   setBgmEnabled(enabled) {
     this.bgmEnabled = !!enabled;
+    const target = this._targetBgmLevel();
     if (this.bgmGain && this.ctx) {
-      const target = this.muted || !this.bgmEnabled ? 0 : 0.44;
       this.bgmGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.08);
     }
-    if (this.bgmEl) {
-      if (!this.bgmEnabled) this.bgmEl.pause();
-      else if (this.ctx && this.ctx.state === 'running') this.bgmEl.play().catch(() => {});
+    const bgm = this.ensureBgmElement();
+    if (bgm) {
+      if (!this.bgmEnabled) {
+        bgm.pause();
+        this.bgmNeedsUnlock = false;
+      } else if (!this.muted) {
+        bgm.volume = this.bgmSource ? 1 : target;
+        bgm.play().then(() => {
+          this.bgmNeedsUnlock = false;
+          this._notifyBgmChange();
+        }).catch(() => {
+          this.bgmNeedsUnlock = true;
+          this._notifyBgmChange();
+        });
+      }
     }
+    this._notifyBgmChange();
   }
 
   startBgm(restart = false) {
-    if (!this.bgmEl) return;
+    const bgm = this.ensureBgmElement();
+    if (!bgm) return;
     if (restart) {
-      try { this.bgmEl.currentTime = 0; } catch {}
+      try { bgm.currentTime = 0; } catch {}
+    }
+    if (this.ctx && this.ctx.state === 'running') {
+      this._attachBgmToContext();
     }
     if (this.bgmEnabled && !this.muted) {
-      this.bgmEl.play().catch(() => {});
+      bgm.volume = this.bgmSource ? 1 : this._targetBgmLevel();
+      const p = bgm.play();
+      if (p && typeof p.then === 'function') {
+        p.then(() => {
+          this.bgmNeedsUnlock = false;
+          this._notifyBgmChange();
+        }).catch(() => {
+          this.bgmNeedsUnlock = true;
+          this._notifyBgmChange();
+        });
+      }
     }
   }
 
@@ -293,7 +429,7 @@ export class AudioEngine {
     this.master.connect(this.masterWarmLpf);
 
     this.sfxBus = ctx.createGain();
-    this.sfxBus.gain.value = 1;
+    this.sfxBus.gain.value = this.menuAmbient ? 0 : 1;
     this.sfxBus.connect(this.master);
 
     // 柔和隧道低频混响支路
@@ -462,22 +598,13 @@ export class AudioEngine {
 
     noiseSrc.start();
 
-    // 10. 真实《Tokyo Drift》MP3 BGM 播放器 + 低频重鼓点实时分析器
-    try {
-      const bgm = new Audio('/audio/bgm-tokyo-drift.mp3');
-      bgm.loop = true;
-      bgm.preload = 'auto';
-      bgm.crossOrigin = 'anonymous';
-      this.bgmEl = bgm;
-      this.bgmSource = ctx.createMediaElementSource(bgm);
-      this.bgmGain = ctx.createGain();
-      this.bgmGain.gain.value = this.muted || !this.bgmEnabled ? 0 : 0.44;
-      this.bgmAnalyser = ctx.createAnalyser();
-      this.bgmAnalyser.fftSize = 256;
-      this.bgmAnalyser.smoothingTimeConstant = 0.72;
-      this.bgmFreqData = new Uint8Array(this.bgmAnalyser.frequencyBinCount);
-      this.bgmSource.connect(this.bgmGain).connect(this.bgmAnalyser).connect(this.compressor);
-    } catch {}
+    // 10. 真实《Tokyo Drift》MP3 BGM 播放器 + 低频重鼓点实时分析器（复用预加载实例，绝不中断）
+    this.ensureBgmElement();
+    if (ctx.state === 'running') {
+      this._attachBgmToContext();
+    } else {
+      ctx.resume().then(() => this._attachBgmToContext()).catch(() => {});
+    }
 
     this.lastUpdateT = ctx.currentTime;
   }
@@ -487,9 +614,15 @@ export class AudioEngine {
     if (this.master && this.ctx) {
       this.master.gain.setTargetAtTime(muted ? 0 : 0.34, this.ctx.currentTime, 0.06);
     }
+    const targetBgm = this._targetBgmLevel();
     if (this.bgmGain && this.ctx) {
-      this.bgmGain.gain.setTargetAtTime(muted || !this.bgmEnabled ? 0 : 0.44, this.ctx.currentTime, 0.06);
+      this.bgmGain.gain.setTargetAtTime(targetBgm, this.ctx.currentTime, 0.06);
+    } else if (this.bgmEl) {
+      this.bgmEl.volume = targetBgm;
+      if (muted) this.bgmEl.pause();
+      else if (this.bgmEnabled) this.bgmEl.play().catch(() => {});
     }
+    this._notifyBgmChange();
   }
 
   setEnvironment({ inTunnel = false, comboMul = 1, playing = false } = {}) {
@@ -497,7 +630,7 @@ export class AudioEngine {
     const t = this.ctx.currentTime;
     const isEv = this.profile.kind === 'ev';
     this.tunnelWetGain.gain.setTargetAtTime(inTunnel ? 0.3 : 0, t, 0.16);
-    const rainTarget = inTunnel ? 0.04 : (isEv ? 0.22 : 0.15);
+    const rainTarget = !playing ? 0.04 : inTunnel ? 0.04 : (isEv ? 0.22 : 0.15);
     this.rainGain.gain.setTargetAtTime(rainTarget, t, 0.18);
     if (this.rainFilter) {
       this.rainFilter.frequency.setTargetAtTime(inTunnel ? 380 : 1350, t, 0.18);
@@ -1010,7 +1143,17 @@ export class AudioEngine {
   }
 
   resume() {
-    if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
-    if (this.bgmEl && this.bgmEnabled && !this.muted) this.bgmEl.play().catch(() => {});
+    if (this.ctx && this.ctx.state === 'suspended') {
+      this.ctx.resume().then(() => this._attachBgmToContext()).catch(() => {});
+    } else if (this.ctx && this.ctx.state === 'running') {
+      this._attachBgmToContext();
+    }
+    if (this.bgmEl && this.bgmEnabled && !this.muted) {
+      this.bgmEl.volume = this.bgmSource ? 1 : this._targetBgmLevel();
+      this.bgmEl.play().then(() => {
+        this.bgmNeedsUnlock = false;
+        this._notifyBgmChange();
+      }).catch(() => {});
+    }
   }
 }

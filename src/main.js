@@ -108,6 +108,7 @@ const ghostLine = createGhostLine(scene);
 const beatGates = createBeatGates(scene);
 const ghostMesh = createHologramGhostMesh(scene);
 const eventManager = createEventManager(scene);
+eventManager.warmUp(renderer, camera);
 const audio = new AudioEngine();
 let rhythmMode = false;
 let overdriveTimer = 0;
@@ -688,6 +689,7 @@ function start() {
   $('rankBadge')?.classList.toggle('hidden', mode !== 'race');
   $('recHudBadge')?.classList.toggle('hidden', mode !== 'record_ai');
   audio.start();
+  audio.setMenuAmbient(false);
   audio.startBgm(false);
   syncBgmUI();
   last = performance.now();
@@ -705,7 +707,8 @@ function returnToMenu() {
   $('menu').classList.remove('hidden');
   audio.updateGutter(0, 0);
   audio.setEnvironment({ inTunnel: false, comboMul: 1, playing: false });
-  audio.suspend();
+  audio.setMenuAmbient(true);
+  if (audio.bgmEnabled && !audio.muted) audio.resume();
   totalS = 0;
   prevTotalS = 0;
   s = 0;
@@ -738,7 +741,7 @@ function showResult() {
   $('result').classList.remove('hidden');
   audio.updateGutter(0, 0);
   audio.setEnvironment({ inTunnel: false, comboMul: 1, playing: false });
-  audio.suspend();
+  audio.setMenuAmbient(true);
 
   let isNewRecord = false;
   const rec = (records[selectedMapId] = records[selectedMapId] || { bestScore: 0, bestLap: 0, line: [] });
@@ -1064,11 +1067,13 @@ function updateAiRacers(dt) {
     }
 
     const p = roadAt(ai.s);
-    const aiRoadPitch = Math.asin(THREE.MathUtils.clamp(p.slope || 0, -0.25, 0.25));
+    const aiPFront = roadAt(ai.s + 1.6);
+    const aiPRear = roadAt(ai.s - 1.6);
+    const aiRoadPitch = Math.atan2(aiPFront.y - aiPRear.y, 3.2);
     ai.rig.root.position.set(p.x + p.rightX * ai.offset, p.y + 0.015, p.z + p.rightZ * ai.offset);
     ai.rig.root.rotation.y = ai.yaw;
-    ai.rig.shell.rotation.z = THREE.MathUtils.damp(ai.rig.shell.rotation.z, -driftVisual * 0.16, 6, dt);
-    ai.rig.shell.rotation.x = THREE.MathUtils.damp(ai.rig.shell.rotation.x, aiRoadPitch + (aiBoosting ? 0.045 : aiBraking ? -0.04 : 0.01), 6, dt);
+    ai.rig.shell.rotation.z = THREE.MathUtils.damp(ai.rig.shell.rotation.z, -driftVisual * 0.12, 6, dt);
+    ai.rig.shell.rotation.x = THREE.MathUtils.damp(ai.rig.shell.rotation.x, aiRoadPitch + (aiBoosting ? 0.012 : aiBraking ? -0.018 : 0), 6, dt);
     ai.rig.updateWheels(ai.speed, driftVisual * 1.35, dt);
     ai.rig.setLightState({ brake: aiBraking, drift: aiDrifting, boost: aiBoosting }, dt);
     // AI 开启氮气时真实喷射蓝白尾焰！
@@ -1119,12 +1124,13 @@ function updatePhysics(dt, isSlowMo = false) {
   const boost = wantBoostKey && canBoost;
   isBoosting = boost;
 
-  // 氮气点火瞬间：强烈推背冲击 + 悬架坐尾抬头 + 涡轮增压音效 + 卡拍判定！
+  // 氮气点火瞬间：强烈推背冲击 + 极微车尾下坐压贴地面 + 涡轮增压音效 + 卡拍判定！
   if (boost && !wasBoostingPrev) {
     nitroKickTimer = 0.28;
-    suspPitchVel += 0.92;
-    turboFovPunch = reduceMotion ? 0 : Math.max(turboFovPunch, 3.8);
-    addTrauma(0.18);
+    suspPitchVel += 0.08;
+    suspHeaveVel -= 0.14;
+    turboFovPunch = reduceMotion ? 0 : Math.max(turboFovPunch, 4.2);
+    addTrauma(0.16);
     audio.playNitroIgnite();
     if (rhythmMode && beatJudgeCooldown <= 0) {
       const deltaMs = audio.getBeatDeltaMs();
@@ -1506,8 +1512,8 @@ function updatePhysics(dt, isSlowMo = false) {
       nitroLockoutTimer = 0.72;
       nitroEmptyFlashTimer = 1.65;
       nitroEmptyCount += 1;
-      suspPitchVel -= 0.78;
-      addTrauma(0.16);
+      suspPitchVel -= 0.12;
+      addTrauma(0.14);
       audio.playNitroEmpty(false);
       // 车尾排气管吐出两团耗尽废气烟
       for (const side of [-0.45, 0.45]) {
@@ -1567,35 +1573,38 @@ function updatePhysics(dt, isSlowMo = false) {
   const p = roadAt(s);
 
   // =========================================================================
-  // 二阶弹簧-阻尼悬架物理模拟（Roll 侧倾 / Pitch 俯仰 / Heave 路面颠簸）
-  // 还原实体底盘重量感与减震回弹，彻底消除“飘在冰面上”的塑料感！
+  // 二阶弹簧-阻尼悬架物理模拟（四轮紧贴地面不翘头，真实底盘侧倾与路面微振）
   // =========================================================================
-  const longG = THREE.MathUtils.clamp((speed - prevSpeed) / Math.max(0.002, dt) / 26, -2.4, 2.4);
-  const latG = THREE.MathUtils.clamp(-yawRate * (speed / 3.6) * 0.075 - slip * 1.55, -2.4, 2.4);
+  const longG = THREE.MathUtils.clamp((speed - prevSpeed) / Math.max(0.002, dt) / 36, -1.5, 1.5);
+  const latG = THREE.MathUtils.clamp(-yawRate * (speed / 3.6) * 0.055 - slip * 1.15, -1.8, 1.8);
 
-  // 横向侧倾弹簧（入弯外侧压沉 + 出弯回正带避震弹簧微回弹）
-  const targetRoll = -latG * (ph.rollFactor * 1.55);
-  const rollAcc = (targetRoll - suspRoll) * 74 - suspRollVel * 9.0;
+  // 横向侧倾弹簧（限制 ±0.072 rad ≈ ±4.1°，有清晰过弯重量压沉与微回弹且轮胎不悬空）
+  const targetRoll = -latG * (ph.rollFactor * 0.95);
+  const rollAcc = (targetRoll - suspRoll) * 78 - suspRollVel * 11.5;
   suspRollVel += rollAcc * dt;
-  suspRoll = THREE.MathUtils.clamp(suspRoll + suspRollVel * dt, -0.17, 0.17);
+  suspRoll = THREE.MathUtils.clamp(suspRoll + suspRollVel * dt, -0.072, 0.072);
 
-  // 纵向俯仰弹簧（重刹点头 + 全油/氮气点火明显车尾坐沉抬头）
-  const targetPitch = (longG * 0.85 + (boost ? 0.65 : inTurboBurst ? 0.45 : brake ? -0.9 : 0)) * (ph.pitchFactor * 1.75);
-  const pitchAcc = (targetPitch - suspPitch) * 66 - suspPitchVel * 8.6;
+  // 纵向俯仰弹簧（严格限制抬头 <= +0.014 rad ≈ 0.8°、重刹点头 >= -0.022 rad ≈ -1.25°，绝不翘车头！）
+  const targetPitch = (longG * 0.28 + (boost ? 0.22 : inTurboBurst ? 0.15 : brake ? -0.45 : 0)) * (ph.pitchFactor * 0.65);
+  const pitchAcc = (targetPitch - suspPitch) * 72 - suspPitchVel * 12.5;
   suspPitchVel += pitchAcc * dt;
-  suspPitch = THREE.MathUtils.clamp(suspPitch + suspPitchVel * dt, -0.11, 0.11);
+  suspPitch = THREE.MathUtils.clamp(suspPitch + suspPitchVel * dt, -0.022, 0.014);
 
-  // 垂向路面颗粒/桥缝/排水渠高频微颠簸
+  // 垂向路面颗粒/桥缝/排水渠高频微颠簸（克制幅值，贴地不穿模）
   roadBumpPhase += fwdMs * dt;
   const roadNoise =
     (Math.sin(roadBumpPhase * 1.15) * 0.45 + Math.sin(roadBumpPhase * 2.75) * 0.35 + Math.cos(roadBumpPhase * 4.3) * 0.2) *
-    Math.min(1, speed / 90) *
-    (isGutter ? 0.055 : p.zoneId === 'bridge' || p.zoneId === 'elevated' ? 0.028 : 0.016);
-  const heaveAcc = (roadNoise - suspHeave) * 115 - suspHeaveVel * 13.5;
+    Math.min(1, speed / 95) *
+    (isGutter ? 0.024 : p.zoneId === 'bridge' || p.zoneId === 'elevated' ? 0.015 : 0.009) -
+    (boost ? 0.008 : 0);
+  const heaveAcc = (roadNoise - suspHeave) * 120 - suspHeaveVel * 15.0;
   suspHeaveVel += heaveAcc * dt;
-  suspHeave = THREE.MathUtils.clamp(suspHeave + suspHeaveVel * dt, -0.07, 0.07);
+  suspHeave = THREE.MathUtils.clamp(suspHeave + suspHeaveVel * dt, -0.012, 0.022);
 
-  const roadSlopePitch = Math.asin(THREE.MathUtils.clamp(p.slope || 0, -0.25, 0.25)) * Math.cos(wrapAngle(yaw - p.heading));
+  // 用前后车轴精确地形高差计算坡度角，保证上下坡四轮 100% 紧贴坡面
+  const pFront = roadAt(s + 1.6);
+  const pRear = roadAt(s - 1.6);
+  const roadSlopePitch = Math.atan2(pFront.y - pRear.y, 3.2) * Math.cos(wrapAngle(yaw - p.heading));
   playerCar.root.position.set(p.x + p.rightX * offset, p.y + 0.015, p.z + p.rightZ * offset);
   playerCar.root.rotation.y = yaw;
   playerCar.shell.rotation.z = suspRoll;
@@ -2216,8 +2225,8 @@ function frame(now) {
     renderS = s; renderOffset = offset; renderYaw = p.heading;
   }
 
-  const targetExposure = blindAttack && state === 'playing' ? 0.86 : 1.18;
-  renderer.toneMappingExposure = THREE.MathUtils.lerp(renderer.toneMappingExposure, targetExposure, expAlpha(5.5, dt));
+  const targetExposure = (blindAttack && state === 'playing' ? 0.86 : 1.18) + (eventManager.getFlashBoost ? eventManager.getFlashBoost() : 0);
+  renderer.toneMappingExposure = THREE.MathUtils.lerp(renderer.toneMappingExposure, targetExposure, expAlpha(18.0, dt));
   if (beatJudgeTimer > 0) {
     beatJudgeTimer = Math.max(0, beatJudgeTimer - dt);
     if (beatJudgeTimer <= 0) $('beatJudge')?.classList.remove('show');
@@ -2264,11 +2273,9 @@ function frame(now) {
     if (ev.type === 'lightning_hit') {
       shockTimer = 1.25;
       speed = Math.max(42, speed * 0.7);
-      addTrauma(0.5);
-      effects.spark(playerCar.root.position.clone().add(new THREE.Vector3(0, 0.8, 0)), null, 22, 1.5);
+      addTrauma(0.42);
+      effects.spark(playerCar.root.position.clone().add(new THREE.Vector3(0, 0.8, 0)), null, 18, 1.4);
       audio.playEventSfx('zap');
-      const fl = $('flashFx');
-      if (fl) { fl.classList.add('active'); requestAnimationFrame(() => requestAnimationFrame(() => fl.classList.remove('active'))); }
       notify('LIGHTNING STRIKE  //  惨遭雷劈短路减速！', true);
       bankCombo();
     } else if (ev.type === 'lightning_dodge') {
@@ -2281,8 +2288,6 @@ function frame(now) {
       notify(`THUNDER DODGE  //  极限避雷 +${ev.credits} CR`, true);
     } else if (ev.type === 'lightning_ambient') {
       audio.playEventSfx('thunder');
-      const fl = $('flashFx');
-      if (fl) { fl.classList.add('active'); requestAnimationFrame(() => requestAnimationFrame(() => fl.classList.remove('active'))); }
     } else if (ev.type === 'ped_hit') {
       const isThanos = ev.kind === 'thanos';
       speed = Math.max(38, speed * (isThanos ? 0.56 : 0.78));
@@ -2471,7 +2476,26 @@ function syncBgmUI() {
     mb.textContent = on ? 'BGM: 开' : 'BGM: 关';
     mb.classList.toggle('selected', on);
   }
+  const hint = $('bgmUnlockHint');
+  if (hint) {
+    const needShow = on && !audio.muted && audio.bgmNeedsUnlock && (!audio.bgmEl || audio.bgmEl.paused);
+    hint.classList.toggle('hidden', !needShow);
+  }
 }
+audio.onBgmStateChange = syncBgmUI;
+function tryUnlockBgmOnFirstGesture() {
+  if (state === 'paused') return;
+  if (audio.bgmEnabled && !audio.muted && (audio.bgmNeedsUnlock || !audio.bgmEl || audio.bgmEl.paused)) {
+    audio.unlockBgm();
+  }
+}
+window.addEventListener('pointerdown', tryUnlockBgmOnFirstGesture, { capture: true, passive: true });
+window.addEventListener('keydown', tryUnlockBgmOnFirstGesture, { capture: true, passive: true });
+$('bgmUnlockHint')?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  audio.unlockBgm();
+  syncBgmUI();
+});
 function toggleBgm() {
   audio.start();
   audio.setBgmEnabled(!audio.bgmEnabled);
@@ -2688,6 +2712,7 @@ window.__AKINA__ = {
       suspension: {
         roll: +suspRoll.toFixed(4),
         pitch: +suspPitch.toFixed(4),
+        totalPitch: +playerCar.shell.rotation.x.toFixed(4),
         heave: +suspHeave.toFixed(4),
       },
       nitroState: {
@@ -2784,9 +2809,14 @@ window.__AKINA__ = {
     lateral = -Math.sin(yawDelta) * (speed / 3.6);
     slipAngleDeg = Math.abs(wrapAngle(yaw - velHeading)) * (180 / Math.PI);
     introTimer = 0;
+    camReady = false;
+    tailHistory.length = 0;
   },
 };
 
 refreshMenuMeta();
 reset();
+audio.setMenuAmbient(true);
+audio.bootEarlyBgm();
+syncBgmUI();
 requestAnimationFrame(frame);

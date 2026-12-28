@@ -122,19 +122,230 @@ function loadPedestrianPrototype(kind) {
   return p;
 }
 
-/** 生成一道随机锯齿分叉 3D 闪电几何体（从高空直劈路面落点） */
-function buildBoltGeometry(height = 54, jitter = 2.6, segments = 12) {
-  const pts = [];
-  for (let i = 0; i <= segments; i++) {
-    const t = i / segments;
-    const taper = Math.sin(t * Math.PI);
-    const x = i === 0 || i === segments ? 0 : (Math.random() - 0.5) * jitter * 2 * taper;
-    const z = i === 0 || i === segments ? 0 : (Math.random() - 0.5) * jitter * 2 * taper;
-    const y = (1 - t) * height;
-    pts.push(new THREE.Vector3(x, y, z));
+/** 确定性伪随机（供初始化一次性预构建 4 套分形多叉闪电模板，运行期零分配零卡顿！） */
+function makeSeededRnd(seed) {
+  let s = seed >>> 0;
+  return () => {
+    s = (1664525 * s + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+}
+
+/** 横向高斯羽化电弧贴图（u=0.5 炽白中心，u=0/1 丝滑渐隐到 0，彻底消除硬边灯管感！） */
+function createBoltBeamTexture(sharpness = 2.6, edgeColor = [110, 200, 255]) {
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 8;
+  const g = c.getContext('2d');
+  const img = g.createImageData(64, 8);
+  for (let x = 0; x < 64; x++) {
+    const u = x / 63;
+    const d = Math.abs(u - 0.5) * 2; // 0 at center, 1 at edge
+    const falloff = Math.exp(-Math.pow(d * sharpness, 2)) * Math.max(0, 1 - Math.pow(d, 4));
+    const coreMix = Math.exp(-Math.pow(d * (sharpness * 1.85), 2));
+    const r = Math.round(edgeColor[0] + (255 - edgeColor[0]) * coreMix);
+    const gr = Math.round(edgeColor[1] + (255 - edgeColor[1]) * coreMix);
+    const b = Math.round(edgeColor[2] + (255 - edgeColor[2]) * coreMix);
+    const a = Math.round(Math.max(0, Math.min(1, falloff)) * 255);
+    for (let y = 0; y < 8; y++) {
+      const idx = (y * 64 + x) * 4;
+      img.data[idx] = r;
+      img.data[idx + 1] = gr;
+      img.data[idx + 2] = b;
+      img.data[idx + 3] = a;
+    }
   }
-  const curve = new THREE.CatmullRomCurve3(pts);
-  return new THREE.TubeGeometry(curve, segments * 2, 0.26, 6, false);
+  g.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  return tex;
+}
+
+/** 用中点位移递归生成高频自然锯齿闪电折线点序列（还原真实高压击穿的细碎拐折） */
+function subdivideBolt(start, end, depth, disp, rng) {
+  let pts = [start.clone(), end.clone()];
+  let spread = disp;
+  for (let d = 0; d < depth; d++) {
+    const next = [pts[0]];
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i];
+      const b = pts[i + 1];
+      const mid = a.clone().add(b).multiplyScalar(0.5);
+      // 横向剧烈高频尖锐锯齿，末级保留微妙颤抖感
+      const jitter = (rng() - 0.5) * 2 * spread;
+      const jitterZ = (rng() - 0.5) * 2 * spread;
+      mid.x += jitter;
+      mid.z += jitterZ;
+      mid.y += (rng() - 0.5) * spread * 0.2;
+      next.push(mid, b);
+    }
+    pts = next;
+    spread *= 0.52;
+  }
+  return pts;
+}
+
+/**
+ * 将折线以“连续无缝双正交丝带”写入合批缓冲（带 UV 羽化坐标与顶点色末端自然淡出）
+ * 拐角处节点共用边缘点，绝无折口锯齿或矩形塑料条感！
+ */
+function appendRibbonSegments(buf, pts, widthStart, widthEnd, alphaStart = 1.0, alphaEnd = 1.0) {
+  const n = pts.length;
+  if (n < 2) return;
+  const tangent = new THREE.Vector3();
+  const side = new THREE.Vector3();
+  const refAxes = [new THREE.Vector3(0, 0, 1), new THREE.Vector3(1, 0, 0)];
+
+  for (let axisIdx = 0; axisIdx < 2; axisIdx++) {
+    const refAxis = refAxes[axisIdx];
+    const leftPts = new Array(n);
+    const rightPts = new Array(n);
+    const intensities = new Float32Array(n);
+
+    for (let i = 0; i < n; i++) {
+      const t = i / (n - 1);
+      const halfW = (widthStart + (widthEnd - widthStart) * t) * 0.5;
+      intensities[i] = alphaStart + (alphaEnd - alphaStart) * t;
+
+      const prev = pts[Math.max(0, i - 1)];
+      const next = pts[Math.min(n - 1, i + 1)];
+      tangent.subVectors(next, prev);
+      if (tangent.lengthSq() < 1e-6) tangent.set(0, -1, 0);
+      else tangent.normalize();
+
+      side.crossVectors(tangent, refAxis);
+      if (side.lengthSq() < 0.04) {
+        side.crossVectors(tangent, axisIdx === 0 ? refAxes[1] : new THREE.Vector3(0, 1, 0));
+      }
+      side.normalize().multiplyScalar(halfW);
+
+      leftPts[i] = pts[i].clone().sub(side);
+      rightPts[i] = pts[i].clone().add(side);
+    }
+
+    for (let i = 0; i < n - 1; i++) {
+      const l0 = leftPts[i];
+      const r0 = rightPts[i];
+      const l1 = leftPts[i + 1];
+      const r1 = rightPts[i + 1];
+      const c0 = intensities[i];
+      const c1 = intensities[i + 1];
+
+      buf.pos.push(
+        l0.x, l0.y, l0.z,
+        r0.x, r0.y, r0.z,
+        r1.x, r1.y, r1.z,
+        l0.x, l0.y, l0.z,
+        r1.x, r1.y, r1.z,
+        l1.x, l1.y, l1.z
+      );
+      buf.uv.push(
+        0, 0, 1, 0, 1, 1,
+        0, 0, 1, 1, 0, 1
+      );
+      buf.col.push(
+        c0, c0, c0, c0, c0, c0, c1, c1, c1,
+        c0, c0, c0, c1, c1, c1, c1, c1, c1
+      );
+    }
+  }
+}
+
+function buildRibbonGeometry(buf) {
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(buf.pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(buf.uv, 2));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(buf.col, 3));
+  return geo;
+}
+
+/** 预构建一套包含高频锯齿主干 + 8 条自然树状分支 + 细须神经叉 + 贴地电弧的写实分形闪电 */
+function createFractalLightningVariant(seed, coreMat, glowMat) {
+  const rng = makeSeededRnd(seed);
+  const coreBuf = { pos: [], uv: [], col: [] };
+  const glowBuf = { pos: [], uv: [], col: [] };
+
+  // 1. 主闪电干道：5 级中点位移（33 个高频尖锐拐点），从高空雷云 y=52m 劈向地面落点
+  const top = new THREE.Vector3((rng() - 0.5) * 14, 52, (rng() - 0.5) * 14);
+  const ground = new THREE.Vector3(0, 0.08, 0);
+  const mainPts = subdivideBolt(top, ground, 5, 4.4, rng);
+  // 炽白电弧芯细而锐利，外层羽化电离晕宽而柔和（无任何硬边！）
+  appendRibbonSegments(coreBuf, mainPts, 0.34, 0.18, 1.0, 1.0);
+  appendRibbonSegments(glowBuf, mainPts, 2.55, 1.55, 0.95, 1.0);
+
+  // 2. 8 条高中低空自然树状分叉枝干 + 毛细二级分叉（末端亮度自然羽化消失）
+  const branchIndices = [4, 7, 10, 13, 16, 19, 22, 26];
+  for (let bIdx = 0; bIdx < branchIndices.length; bIdx++) {
+    const idx = branchIndices[bIdx];
+    const origin = mainPts[idx];
+    const angle = (bIdx * 2.39996) + (rng() - 0.5) * 0.9; // 黄金角分散，任意视角都层次饱满
+    const reach = 5.5 + rng() * 11.5;
+    const drop = 7 + rng() * 14;
+    const tip = new THREE.Vector3(
+      origin.x + Math.cos(angle) * reach,
+      Math.max(1.4, origin.y - drop),
+      origin.z + Math.sin(angle) * reach
+    );
+    const bPts = subdivideBolt(origin, tip, 4, 2.1, rng);
+    const bCoreW = idx < 18 ? 0.16 : 0.12;
+    const bGlowW = idx < 18 ? 1.15 : 0.85;
+    appendRibbonSegments(coreBuf, bPts, bCoreW, 0.02, 0.92, 0.08);
+    appendRibbonSegments(glowBuf, bPts, bGlowW, 0.16, 0.78, 0.04);
+
+    // 二级毛细细须叉（每条主分支抽 1~2 条细叉）
+    for (const frac of [0.35, 0.62]) {
+      if (frac > 0.5 && rng() < 0.45) continue;
+      const subOrigin = bPts[Math.floor(bPts.length * frac)];
+      const subAng = angle + (rng() < 0.5 ? 0.55 + rng() * 0.4 : -(0.55 + rng() * 0.4));
+      const subTip = new THREE.Vector3(
+        subOrigin.x + Math.cos(subAng) * (3.2 + rng() * 4.8),
+        Math.max(0.8, subOrigin.y - (3.5 + rng() * 6)),
+        subOrigin.z + Math.sin(subAng) * (3.2 + rng() * 4.8)
+      );
+      const sPts = subdivideBolt(subOrigin, subTip, 3, 1.05, rng);
+      appendRibbonSegments(coreBuf, sPts, 0.08, 0.015, 0.68, 0.0);
+      appendRibbonSegments(glowBuf, sPts, 0.56, 0.08, 0.55, 0.0);
+    }
+  }
+
+  // 3. 路面落点 6 条放射状贴地爬行电弧丝（照亮湿滑沥青，取代生硬法阵圆盘）
+  for (let g = 0; g < 6; g++) {
+    const a = (g / 6) * Math.PI * 2 + rng() * 0.5;
+    const len = 4.2 + rng() * 3.8;
+    const endG = new THREE.Vector3(Math.cos(a) * len, 0.1, Math.sin(a) * len);
+    const gPts = subdivideBolt(new THREE.Vector3(0, 0.22, 0), endG, 3, 0.65, rng);
+    for (const pt of gPts) pt.y = Math.max(0.08, Math.min(0.48, pt.y));
+    appendRibbonSegments(coreBuf, gPts, 0.16, 0.025, 1.0, 0.0);
+    appendRibbonSegments(glowBuf, gPts, 0.92, 0.14, 0.88, 0.0);
+  }
+
+  const group = new THREE.Group();
+  const coreMesh = new THREE.Mesh(buildRibbonGeometry(coreBuf), coreMat);
+  const glowMesh = new THREE.Mesh(buildRibbonGeometry(glowBuf), glowMat);
+  coreMesh.frustumCulled = false;
+  glowMesh.frustumCulled = false;
+  group.add(glowMesh, coreMesh);
+  group.visible = false;
+  return group;
+}
+
+/** 柔和径向渐变贴图（供高空雷云爆闪与地面电光池零开销渲染） */
+function createRadialFlashTexture(innerRgba, midRgba) {
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const g = c.getContext('2d');
+  const grad = g.createRadialGradient(64, 64, 2, 64, 64, 64);
+  grad.addColorStop(0.0, innerRgba);
+  grad.addColorStop(0.32, midRgba);
+  grad.addColorStop(0.7, 'rgba(90,190,255,0.12)');
+  grad.addColorStop(1.0, 'rgba(0,0,0,0)');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 128, 128);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
 }
 
 export function createEventManager(scene) {
@@ -142,52 +353,91 @@ export function createEventManager(scene) {
   scene.add(root);
 
   // =========================================================================
-  // 1. 秋名山暴雨落雷（预警环 + 3D 分叉闪电 + 电弧爆闪环）
+  // 1. 秋名山暴雨真实落雷（全部预构建模板池：劈雷瞬间 0 分配、0 GC、0 卡顿！）
   // =========================================================================
+  const flashTex = createRadialFlashTexture('rgba(255,255,255,1)', 'rgba(155,222,255,0.72)');
+  const cloudTex = createRadialFlashTexture('rgba(224,242,255,0.95)', 'rgba(128,176,255,0.46)');
+  const boltCoreTex = createBoltBeamTexture(3.1, [210, 240, 255]);
+  const boltGlowTex = createBoltBeamTexture(1.9, [118, 178, 255]);
+
   const warnGroup = new THREE.Group();
   warnGroup.visible = false;
-  const outerRing = new THREE.Mesh(
-    new THREE.RingGeometry(2.8, 3.6, 36),
-    new THREE.MeshBasicMaterial({ color: 0x62e8ff, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false })
-  );
+  const outerRingMat = new THREE.MeshBasicMaterial({ color: 0x76e8ff, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false });
+  const outerRing = new THREE.Mesh(new THREE.RingGeometry(2.9, 3.55, 36), outerRingMat);
   outerRing.rotation.x = -Math.PI / 2;
-  const innerRing = new THREE.Mesh(
-    new THREE.RingGeometry(0.15, 2.7, 32),
-    new THREE.MeshBasicMaterial({ color: 0xbef6ff, transparent: true, opacity: 0.34, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false })
-  );
+  const innerRingMat = new THREE.MeshBasicMaterial({ color: 0xcff6ff, transparent: true, opacity: 0.3, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false });
+  const innerRing = new THREE.Mesh(new THREE.RingGeometry(0.15, 2.8, 32), innerRingMat);
   innerRing.rotation.x = -Math.PI / 2;
-  const beaconBeam = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.14, 0.75, 22, 10, 1, true),
-    new THREE.MeshBasicMaterial({ color: 0x72ecff, transparent: true, opacity: 0.28, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false })
-  );
-  beaconBeam.position.y = 11;
-  warnGroup.add(outerRing, innerRing, beaconBeam);
+
+  // 替换旧版科幻粗圆柱：改为路面 4 道高斯羽化跳动静电前兆弧 + 高空微弱云层蓄电闪光
+  const preArcMat = new THREE.MeshBasicMaterial({ map: boltCoreTex, vertexColors: true, color: 0xbaf4ff, transparent: true, opacity: 0.78, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false });
+  const preArcBuf = { pos: [], uv: [], col: [] };
+  const preRng = makeSeededRnd(7731);
+  for (let k = 0; k < 4; k++) {
+    const ang = (k / 4) * Math.PI * 2;
+    const pts = subdivideBolt(
+      new THREE.Vector3(Math.cos(ang) * 2.8, 0.08, Math.sin(ang) * 2.8),
+      new THREE.Vector3((preRng() - 0.5) * 0.8, 2.6 + preRng() * 1.8, (preRng() - 0.5) * 0.8),
+      3,
+      0.55,
+      preRng
+    );
+    appendRibbonSegments(preArcBuf, pts, 0.16, 0.04, 0.95, 0.1);
+  }
+  const preArcMesh = new THREE.Mesh(buildRibbonGeometry(preArcBuf), preArcMat);
+  const preCloudMat = new THREE.SpriteMaterial({ map: cloudTex, color: 0xbce6ff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
+  const preCloudSprite = new THREE.Sprite(preCloudMat);
+  preCloudSprite.position.set(0, 32, 0);
+  preCloudSprite.scale.set(66, 26, 1);
+  warnGroup.add(outerRing, innerRing, preArcMesh, preCloudSprite);
   root.add(warnGroup);
 
+  // 预构建 4 套形态各异的多叉写实分形闪电（高斯羽化双层光带，零硬边，劈下耗时 <0.1ms 绝对不卡！）
   const strikeGroup = new THREE.Group();
   strikeGroup.visible = false;
-  const boltMatCore = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
-  const boltMatGlow = new THREE.MeshBasicMaterial({ color: 0x5be8ff, transparent: true, opacity: 0.7, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
-  let boltCoreMesh = new THREE.Mesh(buildBoltGeometry(54, 2.2, 12), boltMatCore);
-  let boltGlowMesh = new THREE.Mesh(buildBoltGeometry(54, 3.4, 12), boltMatGlow);
-  const impactRing = new THREE.Mesh(
-    new THREE.RingGeometry(0.6, 4.4, 32),
-    new THREE.MeshBasicMaterial({ color: 0x8ef4ff, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false })
-  );
+  const boltMatCore = new THREE.MeshBasicMaterial({ map: boltCoreTex, vertexColors: true, color: 0xffffff, transparent: true, opacity: 1, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false });
+  const boltMatGlow = new THREE.MeshBasicMaterial({ map: boltGlowTex, vertexColors: true, color: 0x9ecaff, transparent: true, opacity: 0.88, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false });
+  const boltVariants = [1013, 2089, 3541, 4919].map((sd) => {
+    const v = createFractalLightningVariant(sd, boltMatCore, boltMatGlow);
+    strikeGroup.add(v);
+    return v;
+  });
+
+  // 高空雷云透光爆闪（双层宽幅云雾光团）+ 落点白热电弧爆心 + 湿滑路面爆裂光盘 + 扩张电弧环
+  const cloudFlashMat = new THREE.SpriteMaterial({ map: cloudTex, color: 0xd4e8ff, transparent: true, opacity: 0.92, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
+  const cloudFlash = new THREE.Sprite(cloudFlashMat);
+  cloudFlash.position.set(0, 30, 0);
+  cloudFlash.scale.set(110, 44, 1);
+
+  const impactSparkMat = new THREE.SpriteMaterial({ map: flashTex, color: 0xffffff, transparent: true, opacity: 0.98, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
+  const impactSpark = new THREE.Sprite(impactSparkMat);
+  impactSpark.position.set(0, 1.4, 0);
+  impactSpark.scale.set(11, 7.5, 1);
+
+  const groundFlashMat = new THREE.MeshBasicMaterial({ map: flashTex, color: 0xbce6ff, transparent: true, opacity: 0.96, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false });
+  const groundFlash = new THREE.Mesh(new THREE.PlaneGeometry(24, 24), groundFlashMat);
+  groundFlash.rotation.x = -Math.PI / 2;
+  groundFlash.position.y = 0.08;
+
+  // 极细柔和电离冲击波细丝环（告别生硬实心法阵圆盘）
+  const impactRingMat = new THREE.MeshBasicMaterial({ map: flashTex, color: 0xaeeaff, transparent: true, opacity: 0.42, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false });
+  const impactRing = new THREE.Mesh(new THREE.RingGeometry(2.8, 3.45, 36), impactRingMat);
   impactRing.rotation.x = -Math.PI / 2;
-  impactRing.position.y = 0.08;
-  const strikeLight = new THREE.PointLight(0x88f0ff, 0, 75, 1.5);
-  strikeLight.position.y = 6.5;
-  strikeGroup.add(boltCoreMesh, boltGlowMesh, impactRing, strikeLight);
+  impactRing.position.y = 0.09;
+
+  strikeGroup.add(cloudFlash, impactSpark, groundFlash, impactRing);
   root.add(strikeGroup);
 
   const lightning = {
     phase: 'idle', // 'idle' | 'warning' | 'strike'
     timer: 0,
+    duration: 0.44,
     cooldown: 7.5,
     s: 0,
     offset: 0,
     targetedPlayer: false,
+    activeVariant: 0,
+    flashBoost: 0,
     pos: new THREE.Vector3(),
     strikesTotal: 0,
     hitsTotal: 0,
@@ -343,20 +593,27 @@ export function createEventManager(scene) {
 
   function fireLightningStrike() {
     lightning.phase = 'strike';
-    lightning.timer = 0.48;
+    lightning.timer = lightning.duration;
     lightning.strikesTotal += 1;
+    lightning.flashBoost = 0.72;
     warnGroup.visible = false;
 
-    // 重建随机锯齿闪电形状，每次落雷都形态独特
-    boltCoreMesh.geometry.dispose();
-    boltGlowMesh.geometry.dispose();
-    boltCoreMesh.geometry = buildBoltGeometry(54, 2.2, 12);
-    boltGlowMesh.geometry = buildBoltGeometry(54, 3.6, 12);
-
+    // 零分配零卡顿：直接从预构建的 4 套分形闪电模板池中切换并随机绕 Y 轴旋转！
+    lightning.activeVariant = (lightning.activeVariant + 1 + Math.floor(Math.random() * 2)) % boltVariants.length;
+    for (let i = 0; i < boltVariants.length; i++) {
+      boltVariants[i].visible = i === lightning.activeVariant;
+    }
     strikeGroup.position.copy(lightning.pos);
+    strikeGroup.rotation.y = Math.random() * Math.PI * 2;
     strikeGroup.visible = true;
-    strikeLight.intensity = 120;
+    boltMatCore.opacity = 1.0;
+    boltMatGlow.opacity = 0.92;
+    cloudFlashMat.opacity = 0.92;
+    impactSparkMat.opacity = 0.98;
+    impactSpark.scale.set(11, 7.5, 1);
+    groundFlashMat.opacity = 0.96;
     impactRing.scale.setScalar(0.5);
+    impactRingMat.opacity = 0.42;
   }
 
   function preloadShibuyaModels() {
@@ -367,9 +624,9 @@ export function createEventManager(scene) {
   function reset(mapId) {
     warnGroup.visible = false;
     strikeGroup.visible = false;
-    strikeLight.intensity = 0;
     lightning.phase = 'idle';
     lightning.timer = 0;
+    lightning.flashBoost = 0;
     lightning.cooldown = 7.0;
     lightning.strikesTotal = 0;
     lightning.hitsTotal = 0;
@@ -430,9 +687,13 @@ export function createEventManager(scene) {
         } else {
         lightning.timer -= dt;
         const prog = 1 - Math.max(0, lightning.timer) / 1.55;
-        outerRing.rotation.z += dt * 4.5;
+        outerRing.rotation.z += dt * 4.2;
         innerRing.scale.setScalar(Math.max(0.12, 1 - prog * 0.86));
-        beaconBeam.material.opacity = 0.16 + prog * 0.45;
+        // 静电前兆弧随倒计时高频跳动、高空雷云微闪
+        preArcMesh.rotation.y += dt * (8 + prog * 18);
+        preArcMesh.scale.setScalar(0.75 + prog * 0.65);
+        preArcMat.opacity = (0.35 + prog * 0.6) * (0.55 + Math.abs(Math.sin(prog * 38)) * 0.45);
+        preCloudMat.opacity = prog > 0.45 ? Math.max(0, Math.sin(prog * 28)) * 0.48 : 0;
         const distS = signedTrackDelta(s, lightning.s, trackLen);
         banner = {
           kind: 'lightning',
@@ -457,13 +718,33 @@ export function createEventManager(scene) {
         }
       } else if (lightning.phase === 'strike') {
         lightning.timer -= dt;
-        const fade = Math.max(0, lightning.timer / 0.48);
-        strikeLight.intensity = 120 * fade * fade;
-        boltMatGlow.opacity = 0.78 * fade;
-        impactRing.scale.setScalar(0.6 + (1 - fade) * 2.4);
-        impactRing.material.opacity = 0.9 * fade;
+        const age = lightning.duration - Math.max(0, lightning.timer);
+        const fade = Math.max(0, lightning.timer / lightning.duration);
+        // 真实自然落雷三段回击频闪（首击强闪 -> 瞬暗 -> 二次回击强闪 -> 余电消散）
+        let flicker = 0;
+        if (age < 0.06) flicker = 1.0;
+        else if (age < 0.11) flicker = 0.24;
+        else if (age < 0.19) {
+          flicker = 0.96;
+          // 二次回击时轻微抖动角让主干有真实等离子颤动感
+          strikeGroup.rotation.y += dt * 1.4;
+        } else if (age < 0.25) flicker = 0.42;
+        else flicker = fade * 1.15;
+
+        boltMatCore.opacity = Math.min(1, flicker * 1.1);
+        boltMatGlow.opacity = Math.min(0.95, flicker * 0.92);
+        cloudFlashMat.opacity = Math.min(1, flicker * 0.9);
+        impactSparkMat.opacity = Math.min(1, flicker * 1.05 * fade);
+        impactSpark.scale.set(10 + (1 - fade) * 5, 7 + (1 - fade) * 3.5, 1);
+        groundFlashMat.opacity = Math.min(1, flicker * 0.95);
+        groundFlash.scale.setScalar(0.85 + (1 - fade) * 0.75);
+        impactRing.scale.setScalar(0.55 + (1 - fade) * 2.4);
+        impactRingMat.opacity = Math.min(0.45, flicker * 0.42 * fade);
+        lightning.flashBoost = flicker * 0.62 * fade;
+
         if (lightning.timer <= 0) {
           strikeGroup.visible = false;
+          lightning.flashBoost = 0;
           lightning.phase = 'idle';
           lightning.cooldown = 10.5 + Math.random() * 6.5;
         }
@@ -568,11 +849,40 @@ export function createEventManager(scene) {
     return { ok: false };
   }
 
+  /** 预编译全部落雷/预警 Shader 并上传贴图至 GPU，确保第一道劈雷也 0 卡顿 */
+  function warmUp(renderer, camera) {
+    if (!renderer || !camera) return;
+    try {
+      if (typeof renderer.initTexture === 'function') {
+        renderer.initTexture(flashTex);
+        renderer.initTexture(cloudTex);
+        renderer.initTexture(boltCoreTex);
+        renderer.initTexture(boltGlowTex);
+      }
+      const prevWarn = warnGroup.visible;
+      const prevStrike = strikeGroup.visible;
+      const prevVars = boltVariants.map((v) => v.visible);
+      warnGroup.visible = true;
+      strikeGroup.visible = true;
+      for (const v of boltVariants) v.visible = true;
+      renderer.compile(root, camera);
+      warnGroup.visible = prevWarn;
+      strikeGroup.visible = prevStrike;
+      boltVariants.forEach((v, idx) => { v.visible = prevVars[idx]; });
+    } catch {
+      // 忽略旧环境不支持 initTexture 的情况
+    }
+  }
+
   return {
     reset,
+    warmUp,
     preloadShibuyaModels,
     update,
     forceTrigger,
+    getFlashBoost() {
+      return lightning.flashBoost;
+    },
     getStats() {
       return {
         lightningPhase: lightning.phase,
