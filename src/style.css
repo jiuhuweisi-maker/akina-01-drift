@@ -42,7 +42,7 @@ canvas{display:block}
 .corner{position:absolute;top:76px;right:32px;text-align:right}.corner canvas{margin-left:auto;width:196px;height:126px;background:#050e197a;border:1px solid #7ea4b838;border-radius:4px}.corner-name{font-size:12px;letter-spacing:.12em;color:#b9c6ca;margin-top:5px}
 .combo{position:absolute;left:32px;bottom:98px;opacity:.28;transition:opacity .2s}.combo.active{opacity:1}
 .combo-title{display:flex;align-items:center;gap:8px;font-size:12px;letter-spacing:.22em;color:#ff8c76;font-weight:700}
-.exit-tag{font-style:normal;font-size:10px;padding:2px 6px;border:1px solid #6ef2ff;background:#123c4ecc;color:#9cf8ff;letter-spacing:.12em;animation:urgentPulse .45s ease-in-out infinite alternate}
+.combo .exit-tag{font-style:normal;font-size:11px;line-height:1.1;padding:2px 7px;margin-left:0;border:1px solid #6ef2ff;background:#0e3244dd;color:#a4f9ff;letter-spacing:.12em;animation:urgentPulse .45s ease-in-out infinite alternate}
 .boost-row.ready span{color:#9ff7ff;text-shadow:0 0 10px #5ce8ff}
 .copy-modal-actions{display:flex;gap:8px;justify-content:flex-end}.combo>div:nth-child(2){font-size:50px;font-weight:800;line-height:1.08}.combo em{font-style:normal;color:#ff795e;font-size:26px;margin-left:7px}
 .combo-bar{height:3px;width:196px;background:#9baeb557;margin:6px 0}.combo-bar i{display:block;height:100%;width:0;background:#ff775f}.combo small{font-size:11px;letter-spacing:.16em;color:#b9c9ce}
