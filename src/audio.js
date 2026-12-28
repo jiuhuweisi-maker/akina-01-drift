@@ -615,6 +615,29 @@ export class AudioEngine {
     osc.stop(t + 0.12);
   }
 
+  playLapChime(isBest = false, isFinal = false) {
+    if (!this.ctx || !this.master) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const notes = isFinal
+      ? [659.25, 880, 1174.66, 1318.5]
+      : isBest
+        ? [783.99, 1046.5, 1567.98]
+        : [587.33, 880];
+    notes.forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, t + i * 0.055);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, t + i * 0.055);
+      g.gain.linearRampToValueAtTime(0.18, t + i * 0.055 + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.001, t + i * 0.055 + 0.3);
+      osc.connect(g).connect(this.master);
+      osc.start(t + i * 0.055);
+      osc.stop(t + i * 0.055 + 0.34);
+    });
+  }
+
   suspend() {
     if (this.ctx && this.ctx.state === 'running') this.ctx.suspend().catch(() => {});
   }

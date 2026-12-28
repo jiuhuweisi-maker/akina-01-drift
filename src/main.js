@@ -6,6 +6,7 @@ import {
   getActiveMap,
   getTrackLength,
   getRoadHalf,
+  getMinimapData,
   createWorld,
   createRain,
   createEffects,
@@ -14,6 +15,9 @@ import {
   roadAt,
   roadPos,
   isInTunnel,
+  wrapS,
+  signedTrackDelta,
+  lookAheadCorner,
 } from './world.js';
 import { CARS, getCarSpec, AI_LIGHT_POOL, loadCarPrototype, createCarRig } from './cars.js';
 import { AudioEngine } from './audio.js';
@@ -26,11 +30,11 @@ function isTouch() {
 }
 
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(72, innerWidth / innerHeight, 0.1, 360);
+const camera = new THREE.PerspectiveCamera(72, innerWidth / innerHeight, 0.1, 460);
 const renderer = new THREE.WebGLRenderer({ antialias: !isTouch(), powerPreference: 'high-performance' });
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.22;
+renderer.toneMappingExposure = 1.18;
 
 let quality = isTouch() ? 'low' : 'high';
 function getTargetDpr() {
@@ -47,16 +51,24 @@ $('game').appendChild(renderer.domElement);
 let selectedMapId = 'akina';
 let selectedCarId = 'ae86';
 let mode = 'timeattack'; // 'timeattack' | 'race'
+let totalLaps = 3;
 let aiCount = 2;
 let state = 'menu';
 let last = performance.now();
 let elapsed = 0;
-let remaining = 60;
 let finishTimer = 0;
-let lastCountdownSec = 11;
 let introTimer = 0;
 let splashCooldown = 0;
 let signalCooldown = 0;
+
+// 闭环多圈状态
+let currentLap = 1;
+let lapStartTime = 0;
+let lapTimes = [];
+let bestLapTime = 0;
+let sectorMask = 0; // bitmask: bit0(25%), bit1(50%), bit2(75%)
+let totalS = 0;
+let prevTotalS = 0;
 
 // 世界 / 雨 / 特效 / 最优轨迹线 / 音频
 let world = createWorld(scene, renderer, selectedMapId, quality);
@@ -76,7 +88,8 @@ let wasDriftingPrev = false;
 let beatJudgeCooldown = 0;
 let activeGhost = readGhostFromUrl();
 let lastGhostCode = '';
-let ghostFrames = [];
+let currentLapFrames = [];
+let bestLapFrames = [];
 let ghostRecTimer = 0;
 if (activeGhost && MAPS[activeGhost.map]) {
   selectedMapId = activeGhost.map;
@@ -104,6 +117,7 @@ function clearAiRacers() {
 function spawnAiRacers() {
   clearAiRacers();
   if (mode !== 'race') return;
+  const trackLen = getTrackLength();
   const pool = AI_LIGHT_POOL.filter((id) => id !== selectedCarId);
   const chosenIds = [];
   for (let i = 0; i < aiCount; i++) {
@@ -114,17 +128,20 @@ function spawnAiRacers() {
     const cid = chosenIds[i];
     const spec = getCarSpec(cid);
     const rig = createCarRig(scene, { isAi: true, aiTint: tints[i % tints.length] });
-    const startS = 38 + (i + 1) * 8;
-    const startOff = (i % 2 === 0 ? -1 : 1) * 2.4;
+    const startTotalS = 14 + i * 10;
+    const startS = wrapS(startTotalS, trackLen);
+    const startOff = (i % 2 === 0 ? 1 : -1) * 2.4;
     const ai = {
       id: i,
       carId: cid,
       name: spec.shortName,
       rig,
+      totalS: startTotalS,
       s: startS,
+      lap: 1,
       offset: startOff,
       targetOffset: startOff,
-      speed: 70,
+      speed: 74,
       yaw: roadAt(startS).heading,
       lateral: 0,
       history: [],
@@ -140,35 +157,38 @@ function spawnAiRacers() {
   }
 }
 
-// 本地存档（按地图存储最佳成绩与最优轨迹点）
-const SAVE_KEY = 'akina01_v2_records';
+// 本地存档（按地图存储最佳单圈、总成绩与单圈最优轨迹点）
+const SAVE_KEY = 'akina01_v3_circuit_records';
 function loadRecords() {
   try {
     const raw = localStorage.getItem(SAVE_KEY);
     if (raw) return JSON.parse(raw);
   } catch {}
-  return { akina: { bestScore: 0, bestTime: 0, line: [] }, shibuya: { bestScore: 0, bestTime: 0, line: [] } };
+  return {
+    akina: { bestScore: 0, bestLap: 0, line: [] },
+    shibuya: { bestScore: 0, bestLap: 0, line: [] },
+  };
 }
 function saveRecords(rec) {
   try { localStorage.setItem(SAVE_KEY, JSON.stringify(rec)); } catch {}
 }
 let records = loadRecords();
-let runTrace = [];
+let currentLapTrace = [];
 let traceTimer = 0;
 
-function fmtTime(sec) {
-  return `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}.${String(Math.floor((sec % 1) * 10))}`;
+function fmtLapTime(sec) {
+  if (!sec || sec <= 0 || !Number.isFinite(sec)) return '--:--.--';
+  const m = Math.floor(sec / 60);
+  const sPart = Math.floor(sec % 60);
+  const cs = Math.floor((sec % 1) * 100);
+  return `${String(m).padStart(2, '0')}:${String(sPart).padStart(2, '0')}.${String(cs).padStart(2, '0')}`;
 }
 
 function refreshMenuMeta() {
-  const rec = records[selectedMapId] || { bestScore: 0, bestTime: 0 };
+  const rec = records[selectedMapId] || { bestScore: 0, bestLap: 0 };
   const pbEl = $('pbSummary');
   if (pbEl) {
-    if (selectedMapId === 'akina') {
-      pbEl.textContent = rec.bestScore > 0 ? `PB ${Math.round(rec.bestScore).toLocaleString()} PTS` : 'PB —';
-    } else {
-      pbEl.textContent = rec.bestTime > 0 ? `PB ${fmtTime(rec.bestTime)}` : 'PB —';
-    }
+    pbEl.textContent = rec.bestLap > 0 ? `BEST LAP ${fmtLapTime(rec.bestLap)}` : 'BEST —';
   }
   const spec = getCarSpec(selectedCarId);
   if ($('carTitle')) $('carTitle').textContent = spec.name;
@@ -183,10 +203,10 @@ function refreshMenuMeta() {
 const keys = new Set();
 const touch = new Set();
 let autoGas = isTouch();
-let s = 30;
+let s = 0;
 let offset = 0;
-let speed = 66;
-let yaw = roadAt(s).heading;
+let speed = 64;
+let yaw = roadAt(0).heading;
 let lateral = 0;
 let steering = 0;
 let boostEnergy = 1;
@@ -214,7 +234,7 @@ let transitionCooldown = 0;
 let playerRank = 1;
 let blindAttack = false;
 let gimmickEnabled = true;
-let gimmickVal = 100; // AE86杯水 / Maybach睡眠 / Model3电量 / 其他涡轮温度(0~100)
+let gimmickVal = 100;
 let gimmickCooldown = 0;
 let turboVentTimer = 0;
 
@@ -229,14 +249,12 @@ try {
   reduceMotion = localStorage.getItem('akina01_reduce_motion') === '1';
 } catch {}
 
-// 固定物理步长累加器（防帧率抖动与发晕）
+// 固定物理步长累加器
 const FIXED_DT = 1 / 120;
 let physAccum = 0;
-let prevS = 30;
 let prevOffset = 0;
 let prevYaw = 0;
 let camHeading = 0;
-const smoothedLookPos = new THREE.Vector3();
 
 // 性能统计与 F3
 let frameAccum = 0;
@@ -315,7 +333,9 @@ function rebuildWorld() {
   ghostLine.setPoints(mode === 'timeattack' && rec?.line?.length ? rec.line : null);
   beatGates.rebuild(selectedMapId);
   beatGates.setVisible(rhythmMode);
-  s = 30;
+  totalS = 0;
+  prevTotalS = 0;
+  s = 0;
   offset = 0;
   yaw = roadAt(s).heading;
   refreshMenuMeta();
@@ -375,16 +395,29 @@ function toggleHeadlights() {
 function reset() {
   tailHistory.length = 0;
   trailClock = 0;
-  runTrace = [];
+  currentLapTrace = [];
   traceTimer = 0;
-  ghostFrames = [];
+  currentLapFrames = [];
+  bestLapFrames = [];
   ghostRecTimer = 0;
   ghostMesh.visible = false;
   effects.clearSkids();
-  s = 30;
+
+  totalS = 0;
+  prevTotalS = 0;
+  s = 0;
+  currentLap = 1;
+  lapStartTime = 0;
+  lapTimes = [];
+  bestLapTime = 0;
+  sectorMask = 0;
+
   offset = mode === 'race' ? -2.2 : 0;
-  speed = 62;
+  prevOffset = offset;
+  speed = 64;
   yaw = roadAt(s).heading;
+  prevYaw = yaw;
+  camHeading = yaw;
   lateral = 0;
   steering = 0;
   boostEnergy = 1;
@@ -400,12 +433,10 @@ function reset() {
   trauma = 0;
   camRoll = 0;
   elapsed = 0;
-  remaining = 60;
   finishTimer = 0;
   introTimer = 0;
   splashCooldown = 0;
   signalCooldown = 0;
-  lastCountdownSec = 11;
   lastGear = 1;
   rpmNorm = 0.28;
   isDrifting = false;
@@ -432,6 +463,7 @@ function reset() {
   audio.lastGear = 1;
   audio.lastGas = 0;
   audio.boostPressure = 0;
+
   const p = roadAt(s);
   playerCar.root.position.set(p.x + p.rightX * offset, p.y + 0.03, p.z + p.rightZ * offset);
   playerCar.root.rotation.y = yaw;
@@ -439,7 +471,7 @@ function reset() {
   playerCar.flame.visible = false;
   playerCar.setLightState({ brake: false, drift: false, boost: false }, 0.016);
   playerCar.updateTrails(tailHistory, { visible: false });
-  $('timer').classList.remove('urgent');
+  $('timer')?.classList.remove('urgent');
 
   const rec = records[selectedMapId];
   ghostLine.setPoints(mode === 'timeattack' && rec?.line?.length ? rec.line : null);
@@ -453,7 +485,7 @@ function reset() {
 function start() {
   reset();
   state = 'playing';
-  introTimer = reduceMotion ? 0 : 1.0;
+  introTimer = reduceMotion ? 0 : 0.9;
   $('menu').classList.add('hidden');
   $('result').classList.add('hidden');
   $('pauseScreen').classList.add('hidden');
@@ -466,14 +498,33 @@ function start() {
   last = performance.now();
 }
 
+function returnToMenu() {
+  state = 'menu';
+  clearAiRacers();
+  $('pauseScreen').classList.add('hidden');
+  $('result').classList.add('hidden');
+  $('hud').classList.add('hidden');
+  $('touch').classList.add('hidden');
+  $('menu').classList.remove('hidden');
+  audio.updateGutter(0, 0);
+  audio.setEnvironment({ inTunnel: false, comboMul: 1, playing: false });
+  audio.suspend();
+  totalS = 0;
+  prevTotalS = 0;
+  s = 0;
+  offset = 0;
+  yaw = roadAt(0).heading;
+  refreshMenuMeta();
+}
+
 function beginFinish() {
   if (state !== 'playing') return;
   bankCombo();
   state = 'finishing';
   finishTimer = 1.1;
   $('touch').classList.add('hidden');
-  $('timer').classList.remove('urgent');
-  notify(mode === 'race' ? `FINISH  //  第 ${playerRank} 名` : 'FINISH  //  结算', true);
+  $('timer')?.classList.remove('urgent');
+  notify(mode === 'race' ? `FINISH  //  第 ${playerRank} 名` : `FINISH  //  总成绩 ${fmtLapTime(elapsed)}`, true);
 }
 
 function showResult() {
@@ -486,34 +537,55 @@ function showResult() {
   audio.suspend();
 
   let isNewRecord = false;
-  const rec = (records[selectedMapId] = records[selectedMapId] || { bestScore: 0, bestTime: 0, line: [] });
+  const rec = (records[selectedMapId] = records[selectedMapId] || { bestScore: 0, bestLap: 0, line: [] });
   if (mode === 'timeattack') {
-    if (ghostFrames.length >= 2) {
-      lastGhostCode = encodeGhost({ map: selectedMapId, car: selectedCarId, time: elapsed, score, frames: ghostFrames });
+    const framesToEncode = bestLapFrames.length >= 2 ? bestLapFrames : currentLapFrames;
+    if (framesToEncode.length >= 2) {
+      lastGhostCode = encodeGhost({
+        map: selectedMapId,
+        car: selectedCarId,
+        time: bestLapTime || elapsed,
+        score,
+        frames: framesToEncode,
+      });
     }
-    if (selectedMapId === 'akina') {
-      if (score > rec.bestScore) { rec.bestScore = Math.round(score); rec.line = runTrace.slice(0, 260); isNewRecord = true; }
-    } else if (s >= getTrackLength() - 35) {
-      if (rec.bestTime === 0 || elapsed < rec.bestTime) { rec.bestTime = elapsed; rec.line = runTrace.slice(0, 260); isNewRecord = true; }
+    if (bestLapTime > 0 && (rec.bestLap === 0 || bestLapTime < rec.bestLap)) {
+      rec.bestLap = bestLapTime;
+      isNewRecord = true;
+    }
+    if (score > rec.bestScore) {
+      rec.bestScore = Math.round(score);
     }
     saveRecords(records);
     refreshMenuMeta();
   }
 
   $('newRecordBadge')?.classList.toggle('hidden', !isNewRecord);
-  let grade = score > 15000 ? 'S' : score > 8000 ? 'A' : score > 3800 ? 'B' : score > 1300 ? 'C' : 'D';
+  const avgLap = lapTimes.length ? elapsed / lapTimes.length : elapsed;
+  let grade = score > 16000 || avgLap < 44 ? 'S' : score > 8500 || avgLap < 52 ? 'A' : score > 4000 ? 'B' : score > 1500 ? 'C' : 'D';
   if (mode === 'race') {
     grade = `${playerRank}`;
     $('resultTitle').textContent = playerRank === 1 ? '制霸冠军' : playerRank === 2 ? '紧咬亚军' : playerRank === 3 ? '站台季军' : '再来一局';
-    $('resultSub').textContent = `${getActiveMap().name} · ${getCarSpec(selectedCarId).name} · 完赛名次 ${playerRank} / ${aiRacers.length + 1}`;
+    $('resultSub').textContent = `${getActiveMap().name} · ${totalLaps} 圈 · ${getCarSpec(selectedCarId).name} · 完赛第 ${playerRank} / ${aiRacers.length + 1} 名`;
   } else {
-    $('resultTitle').textContent = grade === 'S' ? '秋名山之魂' : grade === 'A' ? '雨夜传说' : grade === 'B' ? '追逐尾灯' : '下一趟，更快。';
-    $('resultSub').textContent = `${getActiveMap().name} · ${getCarSpec(selectedCarId).name}`;
+    $('resultTitle').textContent = grade === 'S' ? '雨夜环线之魂' : grade === 'A' ? '夜道传说' : grade === 'B' ? '追逐尾灯' : '下一圈，更快。';
+    $('resultSub').textContent = `${getActiveMap().name} · ${totalLaps} 圈刷圈 · ${getCarSpec(selectedCarId).name}`;
   }
   $('resultGrade').textContent = grade;
+  $('finalTime').textContent = fmtLapTime(elapsed);
+  if ($('finalBestLap')) $('finalBestLap').textContent = fmtLapTime(bestLapTime);
   $('finalScore').textContent = Math.round(score).toLocaleString();
   $('finalCombo').textContent = Math.round(bestCombo).toLocaleString();
-  $('finalTime').textContent = fmtTime(elapsed);
+
+  const splitsEl = $('lapSplits');
+  if (splitsEl) {
+    splitsEl.innerHTML = lapTimes
+      .map((lt, idx) => {
+        const isBest = bestLapTime > 0 && Math.abs(lt - bestLapTime) < 0.002;
+        return `<span class="lap-split-pill${isBest ? ' best' : ''}">L${idx + 1} ${fmtLapTime(lt)}${isBest ? ' ★' : ''}</span>`;
+      })
+      .join('');
+  }
 }
 
 function pause() {
@@ -558,40 +630,84 @@ function pressed(...names) {
   return names.some((name) => keys.has(name) || touch.has(name));
 }
 
+function handleLapCompletion(trackLen) {
+  const lapDur = Math.max(0.1, elapsed - lapStartTime);
+  lapTimes.push(lapDur);
+  const isNewBest = bestLapTime === 0 || lapDur < bestLapTime;
+  if (isNewBest) {
+    bestLapTime = lapDur;
+    bestLapFrames = currentLapFrames.slice();
+    if (mode === 'timeattack') {
+      const rec = (records[selectedMapId] = records[selectedMapId] || { bestScore: 0, bestLap: 0, line: [] });
+      if (rec.bestLap === 0 || lapDur < rec.bestLap) {
+        rec.bestLap = lapDur;
+        rec.line = currentLapTrace.slice(0, 320);
+        saveRecords(records);
+        ghostLine.setPoints(rec.line);
+      }
+    }
+  }
+  lapStartTime = elapsed;
+  currentLapFrames = [];
+  currentLapTrace = [];
+  sectorMask = 0;
+
+  if (currentLap >= totalLaps) {
+    audio.playLapChime(isNewBest, true);
+    beginFinish();
+    return;
+  }
+
+  currentLap += 1;
+  const isFinal = currentLap === totalLaps;
+  audio.playLapChime(isNewBest, isFinal);
+  if (isFinal) {
+    notify(`FINAL LAP  //  单圈 ${fmtLapTime(lapDur)}${isNewBest ? ' ★' : ''}`, true);
+  } else {
+    notify(`LAP ${currentLap} / ${totalLaps}  //  ${fmtLapTime(lapDur)}${isNewBest ? ' · BEST!' : ''}`, true);
+  }
+}
+
 function updateAiRacers(dt) {
   const rh = getRoadHalf();
   const trackLen = getTrackLength();
+  const finishDist = trackLen * totalLaps;
   let aheadCount = 0;
 
   for (let i = 0; i < aiRacers.length; i++) {
     const ai = aiRacers[i];
-    const gap = ai.s - s; // >0 AI领先
-    // 适度橡皮筋机制：保持追逐紧张感
-    const rubber = THREE.MathUtils.clamp(-gap * 0.0022, -0.14, 0.16);
+    const gap = ai.totalS - totalS; // >0 AI 领先
+    const rubber = THREE.MathUtils.clamp(-gap * 0.0018, -0.14, 0.16);
     const road = roadAt(ai.s);
-    const cornerPenalty = Math.min(0.24, Math.abs(road.ddx) * 4.2);
-    const targetSpd = (148 * ai.skill + rubber * 120) * (1 - cornerPenalty);
-    ai.speed = THREE.MathUtils.damp(ai.speed, THREE.MathUtils.clamp(targetSpd, 72, 224), 2.2, dt);
+    const aheadRoad = roadAt(ai.s + 45);
+    const kMax = Math.max(Math.abs(road.curvature), Math.abs(aheadRoad.curvature));
+    const cornerPenalty = Math.min(0.32, kMax * 16.5);
+    const targetSpd = (158 * ai.skill + rubber * 115) * (1 - cornerPenalty);
+    ai.speed = THREE.MathUtils.damp(ai.speed, THREE.MathUtils.clamp(targetSpd, 74, 228), 2.3, dt);
 
-    // 基础横向避让：若接近玩家则让开一侧车道；关灯盲跑时 AI 降敏让线
     const yieldDist = blindAttack ? 34 : 16;
     if (Math.abs(gap) < yieldDist && (blindAttack ? gap > 0 : Math.abs(ai.offset - offset) < 2.6)) {
-      ai.targetOffset = offset >= 0 ? -Math.min(rh - 1.9, 3.6) : Math.min(rh - 1.9, 3.6);
+      ai.targetOffset = offset >= 0 ? -Math.min(rh - 2.0, 3.8) : Math.min(rh - 2.0, 3.8);
     } else {
-      ai.targetOffset = THREE.MathUtils.clamp(-Math.sign(road.ddx) * 2.2 + Math.sin(elapsed * 0.6 + ai.id * 2) * 1.4, -(rh - 2.0), rh - 2.0);
+      // 贴内线切弯
+      const apexSide = Math.abs(aheadRoad.curvature) > 0.005 ? -Math.sign(aheadRoad.curvature) * (rh - 2.4) : Math.sin(elapsed * 0.55 + ai.id * 2) * 1.5;
+      ai.targetOffset = THREE.MathUtils.clamp(apexSide, -(rh - 2.0), rh - 2.0);
     }
-    ai.offset = THREE.MathUtils.damp(ai.offset, ai.targetOffset, 2.4, dt);
-    ai.s += (ai.speed / 3.6) * dt;
+    ai.offset = THREE.MathUtils.damp(ai.offset, ai.targetOffset, 2.5, dt);
+    ai.totalS += (ai.speed / 3.6) * dt;
+    ai.s = wrapS(ai.totalS, trackLen);
+    ai.lap = Math.min(totalLaps, Math.floor(ai.totalS / trackLen) + 1);
+
     const p = roadAt(ai.s);
-    const driftBias = THREE.MathUtils.clamp(road.ddx * 11, -0.35, 0.35);
-    ai.yaw = lerpAngle(ai.yaw, p.heading + driftBias, 1 - Math.exp(-5 * dt));
+    const driftBias = THREE.MathUtils.clamp(-road.curvature * 14, -0.36, 0.36);
+    ai.yaw = lerpAngle(ai.yaw, p.heading + driftBias, 1 - Math.exp(-5.2 * dt));
 
     ai.rig.root.position.set(p.x + p.rightX * ai.offset, p.y + 0.03, p.z + p.rightZ * ai.offset);
     ai.rig.root.rotation.y = ai.yaw;
     ai.rig.shell.rotation.z = THREE.MathUtils.damp(ai.rig.shell.rotation.z, -driftBias * 0.14, 5, dt);
     ai.rig.updateWheels(ai.speed, driftBias * 1.4, dt);
     const aiDrifting = Math.abs(driftBias) > 0.12;
-    ai.rig.setLightState({ brake: cornerPenalty > 0.16, drift: aiDrifting, boost: false }, dt);
+    ai.rig.setLightState({ brake: cornerPenalty > 0.2, drift: aiDrifting, boost: false }, dt);
 
     ai.trailClock += dt;
     if (ai.trailClock > 0.035) {
@@ -601,8 +717,8 @@ function updateAiRacers(dt) {
     }
     ai.rig.updateTrails(ai.history, { visible: ai.speed > 55, drift: aiDrifting });
 
-    if (ai.s > s) aheadCount++;
-    if (ai.s >= trackLen - 25 && !ai.finished) { ai.finished = true; ai.finishTime = elapsed; }
+    if (ai.totalS > totalS) aheadCount++;
+    if (ai.totalS >= finishDist && !ai.finished) { ai.finished = true; ai.finishTime = elapsed; }
   }
   playerRank = aheadCount + 1;
 }
@@ -611,7 +727,6 @@ function updatePhysics(dt, isSlowMo = false) {
   const trackLen = getTrackLength();
   const rh = getRoadHalf();
   const ph = getCarSpec(selectedCarId).physics;
-  remaining = selectedMapId === 'akina' && mode === 'timeattack' ? Math.max(0, 60 - elapsed) : Math.max(0, trackLen - s);
 
   const manualBrake = pressed('KeyS', 'ArrowDown', 'slow');
   const handbrake = pressed('Space', 'brake');
@@ -623,14 +738,13 @@ function updatePhysics(dt, isSlowMo = false) {
 
   steering = THREE.MathUtils.damp(steering, input, input !== 0 ? 8.5 : 10.5, dt);
 
-  // 车型专属平衡机制（可选开关，不强制劝退新手）
+  // 车型专属平衡机制
   let gimmickSpdMul = 1.0;
   let gimmickDriftMul = 1.0;
   gimmickCooldown = Math.max(0, gimmickCooldown - dt);
   if (gimmickEnabled && !isSlowMo) {
     const latG = Math.abs(lateral) / 6.5;
     if (selectedCarId === 'ae86') {
-      // 杯水（豆腐水）：猛甩/急刹晃洒
       const spill = (latG > 1.25 ? (latG - 1.25) * 14 : 0) + (brake ? 11 : 0);
       gimmickVal = THREE.MathUtils.clamp(gimmickVal - spill * dt, 0, 100);
       if (gimmickVal <= 0.1 && gimmickCooldown <= 0) {
@@ -640,7 +754,6 @@ function updatePhysics(dt, isSlowMo = false) {
         notify('TOFU SPILLED  //  水洒了 -15% 连击', true);
       }
     } else if (selectedCarId === 'maybach') {
-      // 后座老板睡眠值
       const wake = (latG > 1.05 ? (latG - 1.05) * 18 : 0) + (brake ? 13 : 0);
       const calm = latG < 0.85 && !brake ? 3.5 : 0;
       gimmickVal = THREE.MathUtils.clamp(gimmickVal + (calm - wake) * dt, 0, 100);
@@ -649,13 +762,11 @@ function updatePhysics(dt, isSlowMo = false) {
         notify('VIP AWAKE  //  老板皱眉了', true);
       }
     } else if (selectedCarId === 'model3') {
-      // 电量与动能回收
       const drain = (boost ? 14 : 0) + (gas ? (speed / 220) * 3.8 : 0);
       const regen = (!gas || brake || isDrifting) ? (brake ? 13 : isDrifting ? 10 : 5.2) : 0;
       gimmickVal = THREE.MathUtils.clamp(gimmickVal + (regen - drain) * dt, 0, 100);
       if (gimmickVal < 12) gimmickSpdMul = 0.84;
     } else {
-      // 其他性能车：涡轮温度/过热倍率
       turboVentTimer = Math.max(0, turboVentTimer - dt);
       const heat = (boost ? 22 : 0) + (isDrifting ? 13 : 0) + (gas && speed > 110 ? 5.5 : 0);
       const cool = (boost ? 0 : 9) + (turboVentTimer > 0 ? 28 : 0);
@@ -685,6 +796,11 @@ function updatePhysics(dt, isSlowMo = false) {
   const alignment = handbrake ? ph.alignHandbrake : isCounterSteer ? ph.alignNormal * 0.62 : ph.alignNormal;
   yaw += (-turnForce - difference * alignment) * dt;
   difference = THREE.MathUtils.euclideanModulo(yaw - road.heading + Math.PI, Math.PI * 2) - Math.PI;
+  // 限制最大偏航角避免旋转失控
+  if (Math.abs(difference) > 1.08) {
+    yaw = road.heading + Math.sign(difference) * 1.08;
+    difference = Math.sign(difference) * 1.08;
+  }
 
   const targetLateral = -Math.sin(difference) * (speed / 3.6) * (handbrake ? 1.42 : 1.02);
   lateral = THREE.MathUtils.damp(lateral, targetLateral, handbrake ? ph.latDampHandbrake : isCounterSteer ? ph.latDampNormal * 0.68 : ph.latDampNormal, dt);
@@ -693,10 +809,10 @@ function updatePhysics(dt, isSlowMo = false) {
   const absOff = Math.abs(offset);
   const curvSign = Math.sign(road.ddx);
   const offSign = Math.sign(offset);
-  const gutterInner = rh - 1.8;
-  const gutterOuter = rh - 0.77;
+  const gutterInner = rh - 1.85;
+  const gutterOuter = rh - 0.78;
   const inGutterZone = absOff >= gutterInner && absOff <= gutterOuter && speed > 52;
-  isGutter = inGutterZone && (offSign * curvSign >= 0 || Math.abs(road.ddx) > 0.014);
+  isGutter = inGutterZone && (offSign * curvSign >= 0 || Math.abs(road.curvature) > 0.008);
 
   if (isGutter && !isSlowMo) {
     lateral = THREE.MathUtils.damp(lateral, -offSign * 0.65, 2.2, dt);
@@ -707,9 +823,17 @@ function updatePhysics(dt, isSlowMo = false) {
     audio.updateGutter(0, speed);
   }
 
-  s += Math.max(0, (speed / 3.6) * Math.cos(difference)) * dt;
+  // 沿闭环前进并更新圈数扇区
+  const forwardStep = Math.max(0, (speed / 3.6) * Math.max(0.32, Math.cos(difference))) * dt;
+  totalS += forwardStep;
+  s = wrapS(totalS, trackLen);
   offset += lateral * dt;
   inTunnelNow = isInTunnel(s);
+
+  const lapProgress = s / trackLen;
+  if (lapProgress >= 0.22 && lapProgress <= 0.42) sectorMask |= 1;
+  if (lapProgress >= 0.48 && lapProgress <= 0.68) sectorMask |= 2;
+  if (lapProgress >= 0.72 && lapProgress <= 0.94) sectorMask |= 4;
 
   const pNext = roadAt(s);
   tangentDir.set(-Math.sin(pNext.heading), 0.1, -Math.cos(pNext.heading)).normalize();
@@ -717,7 +841,7 @@ function updatePhysics(dt, isSlowMo = false) {
   collisionCooldown = Math.max(0, collisionCooldown - dt);
   scrapeSparkTimer = Math.max(0, scrapeSparkTimer - dt);
   isScraping = false;
-  const wallLimit = rh - 0.72;
+  const wallLimit = rh - 0.75;
   if (Math.abs(offset) > wallLimit) {
     const side = Math.sign(offset);
     const impactSpeed = Math.abs(lateral);
@@ -727,10 +851,10 @@ function updatePhysics(dt, isSlowMo = false) {
 
     if (!isSlowMo && impactSpeed >= 5.2 && collisionCooldown <= 0) {
       lateral = -side * Math.max(2.6, impactSpeed * 0.34);
-      yaw += side * 0.15;
-      speed *= 0.72;
+      yaw = lerpAngle(yaw, pNext.heading + side * 0.14, 0.55);
+      speed *= 0.74;
       collisionCooldown = 0.65;
-      addTrauma(0.65);
+      addTrauma(0.6);
       effects.spark(sparkOrigin, sparkVel, 14, 1.35);
       audio.playImpact(Math.min(1.15, impactSpeed / 7.5));
       notify('GUARDRAIL  //  撞击减速', true);
@@ -740,14 +864,14 @@ function updatePhysics(dt, isSlowMo = false) {
       bankCombo();
     } else {
       isScraping = !isSlowMo;
-      lateral = -side * Math.min(1.4, impactSpeed * 0.22);
-      yaw += side * 0.045 * (dt * 18);
-      speed *= 1 - dt * 0.42;
+      lateral = -side * Math.min(1.6, Math.max(0.6, impactSpeed * 0.25));
+      yaw = lerpAngle(yaw, pNext.heading + side * 0.06, Math.min(1, dt * 8));
+      speed *= 1 - dt * 0.36;
       if (!isSlowMo && scrapeSparkTimer <= 0) {
         scrapeSparkTimer = 0.04;
         effects.spark(sparkOrigin, sparkVel, 4, 0.9);
         audio.playScrape(Math.min(1, 0.35 + speed / 200));
-        addTrauma(0.1);
+        addTrauma(0.08);
       }
       if (!isSlowMo && collisionCooldown <= 0) notify('WALL TAP  //  贴墙擦过');
     }
@@ -768,7 +892,6 @@ function updatePhysics(dt, isSlowMo = false) {
       transitionCooldown = 1.1;
       notify('TRANSITION  //  钟摆连漂', true);
     }
-    // 卡拍漂移判定（新起漂或钟摆反打瞬间踩中 128 BPM 鼓点）
     if (rhythmMode && beatJudgeCooldown <= 0 && (!wasDriftingPrev || isTransition)) {
       const deltaMs = audio.getBeatDeltaMs();
       if (deltaMs <= 140) {
@@ -850,7 +973,6 @@ function updatePhysics(dt, isSlowMo = false) {
   playerCar.setLightState({ brake: brake > 0 || handbrake, drift: drifting, boost }, dt);
   playerCar.updateWheels(speed, steering, dt);
 
-  // 后轮雨雾水花 + 湿地深色胎痕
   skidTimer += dt;
   if (drifting) {
     if (skidTimer > 0.055) {
@@ -885,11 +1007,11 @@ function updatePhysics(dt, isSlowMo = false) {
     effects.smoke(wheelPos, true, null);
   }
 
-  // 赛博涩谷十字路口“红绿灯潮汐窗口”判定
+  // 赛博涩谷十字路口“红绿灯潮汐窗口”判定（使用闭环最短距离）
   signalCooldown = Math.max(0, signalCooldown - dt);
   if (!isSlowMo && selectedMapId === 'shibuya' && world.getSignalState) {
     const sig = world.getSignalState();
-    if (sig.active && Math.abs(s - sig.crossS) < 4.5 && signalCooldown <= 0) {
+    if (sig.active && Math.abs(signedTrackDelta(s, sig.crossS, trackLen)) < 5.0 && signalCooldown <= 0) {
       signalCooldown = 3.0;
       if (sig.state === 'green') {
         combo += 450 * multiplier;
@@ -903,7 +1025,7 @@ function updatePhysics(dt, isSlowMo = false) {
           notify('RED LIGHT THREAD  //  极险穿缝 +1200', true);
         } else {
           speed *= 0.58;
-          addTrauma(0.65);
+          addTrauma(0.6);
           audio.playImpact(0.9);
           effects.spark(roadPos(s, offset, 0.8), null, 16, 1.3);
           notify('SIGNAL BARRIER  //  闯红灯受阻', true);
@@ -913,7 +1035,7 @@ function updatePhysics(dt, isSlowMo = false) {
     }
   }
 
-  // 碾过积水带 -> 高频滋啦水花声 + 双轮水花爆发
+  // 积水滋啦声
   splashCooldown = Math.max(0, splashCooldown - dt);
   if (!isSlowMo && speed > 50 && world.isOnPuddle?.(s, offset) && splashCooldown <= 0) {
     splashCooldown = 0.42;
@@ -937,23 +1059,24 @@ function updatePhysics(dt, isSlowMo = false) {
   }
   playerCar.updateTrails(tailHistory, { visible: speed > 40, boost, brake: brake > 0 || handbrake, drift: drifting, overdrive: overdriveTimer > 0 });
 
-  // 记录最优轨迹线 & Ghost 关键帧（~4Hz）
+  // 记录单圈最优轨迹与 Ghost 关键帧
   if (mode === 'timeattack' && !isSlowMo) {
     traceTimer += dt;
-    if (traceTimer >= 0.28) {
+    if (traceTimer >= 0.25) {
       traceTimer = 0;
-      runTrace.push({ s: Math.round(s * 10) / 10, off: Math.round(offset * 100) / 100 });
+      currentLapTrace.push({ s: Math.round(s * 10) / 10, off: Math.round(offset * 100) / 100 });
     }
     ghostRecTimer += dt;
     if (ghostRecTimer >= 0.25) {
       ghostRecTimer = 0;
-      ghostFrames.push({ s, off: offset, yaw });
+      currentLapFrames.push({ s, off: offset, yaw });
     }
   }
 
-  // 回放 3D 全息幽灵车
+  // 回放闭环 3D 全息幽灵车（按当前单圈已用时间循环比对）
   if (mode === 'timeattack' && activeGhost && activeGhost.map === selectedMapId && !isSlowMo) {
-    const gf = sampleGhostFrame(activeGhost.frames, elapsed, 0.25);
+    const lapElapsed = elapsed - lapStartTime;
+    const gf = sampleGhostFrame(activeGhost.frames, lapElapsed, 0.25);
     if (gf) {
       const gp = roadAt(gf.s);
       ghostMesh.position.set(gp.x + gp.rightX * gf.off, gp.y + 0.04, gp.z + gp.rightZ * gf.off);
@@ -961,7 +1084,8 @@ function updatePhysics(dt, isSlowMo = false) {
       ghostMesh.visible = true;
       const gd = $('ghostDelta');
       if (gd) {
-        const diffSec = (gf.s - s) / Math.max(12, speed / 3.6);
+        const diffDist = signedTrackDelta(s, gf.s, trackLen);
+        const diffSec = diffDist / Math.max(12, speed / 3.6);
         gd.classList.remove('hidden');
         gd.classList.toggle('behind', diffSec > 0.05);
         gd.textContent = `GHOST ${diffSec > 0 ? '+' : ''}${diffSec.toFixed(1)}s`;
@@ -974,29 +1098,28 @@ function updatePhysics(dt, isSlowMo = false) {
 
   if (mode === 'race' && !isSlowMo) updateAiRacers(dt);
 
-  if (!isSlowMo && selectedMapId === 'akina' && mode === 'timeattack' && remaining <= 10 && remaining > 0) {
-    const secCeil = Math.ceil(remaining);
-    if (secCeil < lastCountdownSec) {
-      lastCountdownSec = secCeil;
-      audio.playCountdownTick(secCeil <= 3);
-    }
-  }
-
-  if (!isSlowMo && ((selectedMapId === 'akina' && mode === 'timeattack' && elapsed >= 60) || s >= trackLen - 25)) {
-    beginFinish();
+  // 闭环冲线检测：跨越当前圈终点线且至少通过前两扇区
+  if (!isSlowMo && totalS >= currentLap * trackLen && (sectorMask & 7) === 7) {
+    handleLapCompletion(trackLen);
   }
 }
 
 function updateHUD(angle = 0, gear = 1, drifting = false) {
-  const isCountdown = selectedMapId === 'akina' && mode === 'timeattack';
-  const time = isCountdown ? remaining : elapsed;
+  const curLapElapsed = Math.max(0, elapsed - lapStartTime);
   const timerEl = $('timer');
-  timerEl.innerHTML = `${String(Math.floor(time / 60)).padStart(2, '0')}:${String(Math.floor(time % 60)).padStart(2, '0')}<span>.${String(Math.floor((time % 1) * 100)).padStart(2, '0')}</span>`;
-  timerEl.classList.toggle('urgent', state === 'playing' && isCountdown && remaining <= 10);
+  timerEl.innerHTML = `${String(Math.floor(curLapElapsed / 60)).padStart(2, '0')}:${String(Math.floor(curLapElapsed % 60)).padStart(2, '0')}<span>.${String(Math.floor((curLapElapsed % 1) * 100)).padStart(2, '0')}</span>`;
+
+  const lapBadge = $('lapBadge');
+  if (lapBadge) {
+    lapBadge.textContent = `LAP ${currentLap} / ${totalLaps}`;
+    lapBadge.classList.toggle('final', currentLap === totalLaps && totalLaps > 1);
+  }
+  if ($('totalTime')) $('totalTime').textContent = `TOTAL ${fmtLapTime(elapsed)}`;
+  if ($('bestLap')) $('bestLap').textContent = fmtLapTime(bestLapTime || records[selectedMapId]?.bestLap || 0);
 
   const trackLen = getTrackLength();
-  $('progressBar').style.width = `${Math.min(100, (isCountdown ? elapsed / 60 : s / trackLen) * 100)}%`;
-  $('sector').textContent = `SECTOR ${String(Math.min(4, Math.floor(s / (trackLen / 4)) + 1)).padStart(2, '0')} / 04`;
+  $('progressBar').style.width = `${Math.min(100, (s / trackLen) * 100)}%`;
+  $('sector').textContent = `SECTOR ${String(Math.min(4, Math.floor((s / trackLen) * 4) + 1)).padStart(2, '0')} / 04`;
   $('speedNum').textContent = String(Math.round(speed)).padStart(3, '0');
   $('gear').textContent = getCarSpec(selectedCarId).isEv ? 'D' : gear;
 
@@ -1017,11 +1140,11 @@ function updateHUD(angle = 0, gear = 1, drifting = false) {
   const condEl = $('condition');
   if (condEl) {
     const sig = selectedMapId === 'shibuya' && world.getSignalState ? world.getSignalState() : null;
-    if (sig?.active && s > 180 && s < 355) {
+    const crossDist = sig?.active ? signedTrackDelta(s, sig.crossS, trackLen) : 999;
+    if (sig?.active && crossDist > -20 && crossDist < 140) {
       condEl.textContent = `SIGNAL: ${sig.state.toUpperCase()}`;
       condEl.className = sig.state === 'red' ? 'cond-blind' : sig.state === 'yellow' ? 'cond-scrape' : 'cond-gutter';
-    }
-    else if (blindAttack) { condEl.textContent = 'BLIND ATTACK'; condEl.className = 'cond-blind'; }
+    } else if (blindAttack) { condEl.textContent = 'BLIND ATTACK'; condEl.className = 'cond-blind'; }
     else if (inTunnelNow) { condEl.textContent = 'TUNNEL SECTION'; condEl.className = 'cond-tunnel'; }
     else if (isGutter) { condEl.textContent = 'GUTTER HOOK'; condEl.className = 'cond-gutter'; }
     else if (isBoosting) { condEl.textContent = 'BOOST ACTIVE'; condEl.className = 'cond-boost'; }
@@ -1048,48 +1171,88 @@ function updateHUD(angle = 0, gear = 1, drifting = false) {
   $('comboBar').style.width = `${Math.max(0, comboHold / 1.9) * 100}%`;
   $('combo').classList.toggle('active', drifting || comboHold > 0);
 
-  const ahead = roadAt(s + 75);
-  const here = roadAt(s + 20);
-  const turn = ((ahead.heading - here.heading) * 180) / Math.PI;
-  $('cornerName').textContent = `${String(Math.min(12, Math.floor(s / 140) + 1)).padStart(2, '0')} / ${Math.abs(turn) > 8 ? (turn > 0 ? '左弯' : '右弯') : '连续弯道'} · ${Math.round(Math.abs(turn))}°`;
+  const cornerInfo = lookAheadCorner(s, selectedMapId);
+  const arrowTxt = cornerInfo.severity === 'straight' ? '↑' : cornerInfo.dir === 'L' ? (cornerInfo.severity === 'hairpin' ? '<<<' : '<<') : (cornerInfo.severity === 'hairpin' ? '>>>' : '>>');
+  $('cornerName').textContent = `${arrowTxt} ${cornerInfo.callout}`;
   drawMap();
 }
 
+/** 绘制完整闭环赛道小地图（含起终点线、AI、幽灵车与玩家位置） */
 function drawMap() {
-  ctx.clearRect(0, 0, 190, 116);
-  const center = roadAt(s);
-  const angle = -center.heading;
-  const trackLen = getTrackLength();
-  const points = [];
-  for (let d = -24; d <= 135; d += 4) {
-    const p = roadAt(Math.max(0, Math.min(trackLen, s + d)));
-    const dx = p.x - center.x;
-    const dz = p.z - center.z;
-    const rx = dx * Math.cos(angle) + dz * Math.sin(angle);
-    points.push([95 + rx * 0.76, 102 - d * 0.7]);
-  }
+  const w = canvas.width;
+  const h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+  const { points, bounds } = getMinimapData(selectedMapId);
+  if (!points || points.length < 3) return;
+
+  const pad = 14;
+  const spanX = Math.max(1, bounds.maxX - bounds.minX);
+  const spanZ = Math.max(1, bounds.maxZ - bounds.minZ);
+  const scale = Math.min((w - pad * 2) / spanX, (h - pad * 2) / spanZ);
+  const ox = (w - spanX * scale) * 0.5 - bounds.minX * scale;
+  const oz = (h - spanZ * scale) * 0.5 - bounds.minZ * scale;
+
+  const toX = (x) => ox + x * scale;
+  const toY = (z) => oz + z * scale;
+
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
-  ctx.strokeStyle = 'rgba(110,145,157,0.38)';
-  ctx.lineWidth = 13;
   ctx.beginPath();
-  points.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+  for (let i = 0; i < points.length; i++) {
+    const px = toX(points[i].x);
+    const py = toY(points[i].z);
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+
+  ctx.strokeStyle = 'rgba(110,145,165,0.34)';
+  ctx.lineWidth = 8;
   ctx.stroke();
-  ctx.strokeStyle = selectedMapId === 'shibuya' ? '#ff69be' : '#c8d9dc';
+
+  ctx.strokeStyle = selectedMapId === 'shibuya' ? '#ff64ba' : '#c8dde4';
   ctx.lineWidth = 2;
   ctx.stroke();
-  for (const ai of aiRacers) {
-    const ds = ai.s - s;
-    if (ds < -24 || ds > 135) continue;
-    ctx.fillStyle = '#5ed4ff';
+
+  // 起终点白条标记
+  const sf = roadAt(0);
+  const sfX = toX(sf.x);
+  const sfY = toY(sf.z);
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.moveTo(sfX - sf.rightX * 5.5, sfY - sf.rightZ * 5.5);
+  ctx.lineTo(sfX + sf.rightX * 5.5, sfY + sf.rightZ * 5.5);
+  ctx.stroke();
+
+  // 全息 Ghost 点
+  if (ghostMesh.visible) {
+    ctx.fillStyle = '#5ef2ff';
     ctx.beginPath();
-    ctx.arc(95 + ai.offset * 0.76, 85 - ds * 0.7, 3.8, 0, Math.PI * 2);
+    ctx.arc(toX(ghostMesh.position.x), toY(ghostMesh.position.z), 3.4, 0, Math.PI * 2);
     ctx.fill();
   }
-  ctx.fillStyle = isGutter ? '#7ee4ff' : '#ff8367';
+
+  // AI 蓝点
+  for (const ai of aiRacers) {
+    const ap = ai.rig.root.position;
+    ctx.fillStyle = '#5ed4ff';
+    ctx.beginPath();
+    ctx.arc(toX(ap.x), toY(ap.z), 3.6, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // 玩家高亮橙红点 + 外圈
+  const pp = playerCar.root.position;
+  const px = toX(pp.x);
+  const py = toY(pp.z);
+  ctx.fillStyle = isGutter ? '#7ee4ff' : '#ff7658';
   ctx.beginPath();
-  ctx.arc(95 + offset * 0.76, 85, 5, 0, Math.PI * 2);
+  ctx.arc(px, py, 4.6, 0, Math.PI * 2);
   ctx.fill();
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 1.4;
+  ctx.stroke();
 }
 
 function syncPrefsUI() {
@@ -1136,7 +1299,6 @@ function updateCamera(dt, t, renderS, renderOffset, renderYaw) {
   }
 
   if (state === 'finishing') {
-    // 1.1s 慢动作低角度侧影定格结算
     const prog = 1 - finishTimer / 1.1;
     const swing = renderYaw + 1.15 * prog;
     desiredCamera.set(p.x + Math.sin(swing) * 6.8, p.y + 1.45 + prog * 0.4, p.z + Math.cos(swing) * 6.8);
@@ -1149,11 +1311,10 @@ function updateCamera(dt, t, renderS, renderOffset, renderYaw) {
     return;
   }
 
-  // 开局 1.0s 低机位绕车切回所选视角（不卡输入）
   if (state === 'playing' && introTimer > 0) {
     introTimer = Math.max(0, introTimer - dt);
-    const prog = 1 - introTimer / 1.0;
-    const orbit = lerpAngle(renderYaw + 1.85, renderYaw, prog * prog);
+    const prog = 1 - introTimer / 0.9;
+    const orbit = lerpAngle(renderYaw + 1.65, renderYaw, prog * prog);
     const dist = THREE.MathUtils.lerp(5.8, mobile ? 12.8 : 9.6, prog);
     const h = THREE.MathUtils.lerp(1.45, mobile ? 4.9 : 3.9, prog);
     desiredCamera.set(p.x + Math.sin(orbit) * dist, p.y + h, p.z + Math.cos(orbit) * dist);
@@ -1166,7 +1327,6 @@ function updateCamera(dt, t, renderS, renderOffset, renderYaw) {
     return;
   }
 
-  // 引擎盖/车头视角（自动贴合当前车包围盒前机盖高度，水平极稳且避开 A 柱穿模）
   if (camMode === 'hood') {
     const b = playerCar.bounds;
     const hoodY = Math.max(1.02, b.maxY * 0.94);
@@ -1192,21 +1352,21 @@ function updateCamera(dt, t, renderS, renderOffset, renderYaw) {
       camera.position.y += THREE.MathUtils.clamp(Math.cos(t * 89) * amt * 0.05, -0.06, 0.06);
       trauma = Math.max(0, trauma - dt * 2.1);
     }
-    const baseFov = (mobile ? 82 : 76) + (selectedMapId === 'akina' && mode === 'timeattack' && remaining <= 10 ? 2 : 0);
+    const baseFov = mobile ? 82 : 76;
     camera.fov = THREE.MathUtils.lerp(camera.fov, Math.min(96, baseFov + Math.max(0, speed - 75) * 0.1 + (isBoosting ? 4.8 : 0)), expAlpha(3.4, dt));
     camera.updateProjectionMatrix();
     return;
   }
 
-  // 追尾视角优先跟随【速度方向】，仅混合 ~15% 车身 yaw，确保大角度漂移地平线稳固不晕
   const fwdSpd = Math.max(1.5, speed / 3.6);
   const slipAngle = Math.atan2(lateral, fwdSpd);
   const velHeading = road.heading - slipAngle * 0.35;
   const targetHeading = lerpAngle(velHeading, renderYaw, 0.15);
   camHeading = lerpAngle(camHeading, targetHeading, expAlpha(6.2, dt));
 
-  const ahead = roadAt(Math.min(getTrackLength(), renderS + 42));
-  const curveShift = THREE.MathUtils.clamp((ahead.heading - road.heading) * 10, -4.2, 4.2);
+  const ahead = roadAt(renderS + 42);
+  const aheadDiff = THREE.MathUtils.euclideanModulo(ahead.heading - road.heading + Math.PI, Math.PI * 2) - Math.PI;
+  const curveShift = THREE.MathUtils.clamp(aheadDiff * 10, -4.2, 4.2);
 
   const isNear = camMode === 'near';
   const follow = isNear
@@ -1230,7 +1390,6 @@ function updateCamera(dt, t, renderS, renderOffset, renderYaw) {
   camera.position.lerp(desiredCamera, expAlpha(isNear ? 8.5 : 6.8, dt));
   lookTarget.lerp(desiredLook, expAlpha(9.2, dt));
 
-  // 严格克制的撞墙/加速震动（夹紧最大值 + 减弱震动开关）
   const shakeScale = reduceMotion ? 0.2 : 1.0;
   if (trauma > 0) {
     const amt = trauma * trauma * shakeScale;
@@ -1242,13 +1401,12 @@ function updateCamera(dt, t, renderS, renderOffset, renderYaw) {
   }
   camera.lookAt(lookTarget);
 
-  // 严格克制的侧倾上限 ≤ 1.5°（±0.026 rad）；减弱震动时归 0
   const maxRoll = reduceMotion ? 0 : 0.026;
   const targetRoll = THREE.MathUtils.clamp(-steering * 0.022, -maxRoll, maxRoll);
   camRoll = THREE.MathUtils.lerp(camRoll, targetRoll, expAlpha(5.2, dt));
   if (Math.abs(camRoll) > 0.0002) camera.rotateZ(camRoll);
 
-  const baseFov = (mobile ? (isNear ? 78 : 80) : (isNear ? 66 : 70)) + (selectedMapId === 'akina' && mode === 'timeattack' && remaining <= 10 ? 2 : 0) + beatFovPunch;
+  const baseFov = (mobile ? (isNear ? 78 : 80) : (isNear ? 66 : 70)) + beatFovPunch;
   camera.fov = THREE.MathUtils.lerp(camera.fov, Math.min(92, baseFov + Math.max(0, speed - 75) * 0.08 + (isBoosting ? 4.2 : 0)), expAlpha(3.0, dt));
   camera.updateProjectionMatrix();
 }
@@ -1281,7 +1439,7 @@ function updatePerfHud(dt) {
   if (perfHudTimer >= 0.25) {
     perfHudTimer = 0;
     const info = renderer.info.render;
-    $('perfHud').textContent = `${selectedMapId.toUpperCase()} | ${selectedCarId.toUpperCase()} | FPS ${fps} | DPR ${currentDpr.toFixed(2)} | CALLS ${info.calls} | TRIS ${info.triangles}`;
+    $('perfHud').textContent = `${selectedMapId.toUpperCase()} | ${selectedCarId.toUpperCase()} | L${currentLap}/${totalLaps} | FPS ${fps} | DPR ${currentDpr.toFixed(2)} | CALLS ${info.calls} | TRIS ${info.triangles}`;
   }
 }
 
@@ -1294,27 +1452,27 @@ function frame(now) {
 
   updateAdaptiveDpr(realDt);
 
+  const trackLen = getTrackLength();
   let renderS = s;
   let renderOffset = offset;
   let renderYaw = yaw;
 
-  // 1) 固定物理步长累加 + 插值（消除帧率波动引起的视角颤抖）
   if (state === 'playing') {
     elapsed += realDt;
     physAccum = Math.min(physAccum + realDt, FIXED_DT * 6);
     while (physAccum >= FIXED_DT && state === 'playing') {
-      prevS = s;
+      prevTotalS = totalS;
       prevOffset = offset;
       prevYaw = yaw;
       updatePhysics(FIXED_DT, false);
       physAccum -= FIXED_DT;
     }
     const alpha = THREE.MathUtils.clamp(physAccum / FIXED_DT, 0, 1);
-    renderS = THREE.MathUtils.lerp(prevS, s, alpha);
+    const renderTotalS = THREE.MathUtils.lerp(prevTotalS, totalS, alpha);
+    renderS = wrapS(renderTotalS, trackLen);
     renderOffset = THREE.MathUtils.lerp(prevOffset, offset, alpha);
     renderYaw = lerpAngle(prevYaw, yaw, alpha);
 
-    // 2) 统一先更新车辆插值位置与姿态
     const rp = roadAt(renderS);
     playerCar.root.position.set(rp.x + rp.rightX * renderOffset, rp.y + 0.03, rp.z + rp.rightZ * renderOffset);
     playerCar.root.rotation.y = renderYaw;
@@ -1324,7 +1482,7 @@ function frame(now) {
     }
   } else if (state === 'finishing') {
     finishTimer -= realDt;
-    prevS = s; prevOffset = offset; prevYaw = yaw;
+    prevTotalS = totalS; prevOffset = offset; prevYaw = yaw;
     updatePhysics(dt * 0.22, true);
     renderS = s; renderOffset = offset; renderYaw = yaw;
     if (finishTimer <= 0) showResult();
@@ -1334,12 +1492,11 @@ function frame(now) {
     playerCar.root.rotation.y = p.heading;
     playerCar.shell.rotation.z = Math.sin(t * 0.9) * 0.008;
     playerCar.setLightState({ brake: false, drift: false, boost: false }, dt);
-    prevS = s; prevOffset = offset; prevYaw = p.heading;
+    prevTotalS = totalS; prevOffset = offset; prevYaw = p.heading;
     renderS = s; renderOffset = offset; renderYaw = p.heading;
   }
 
-  // 3) 全部车辆姿态完成后，最后更新相机
-  const targetExposure = blindAttack && state === 'playing' ? 0.88 : 1.22;
+  const targetExposure = blindAttack && state === 'playing' ? 0.86 : 1.18;
   renderer.toneMappingExposure = THREE.MathUtils.lerp(renderer.toneMappingExposure, targetExposure, expAlpha(5.5, dt));
   if (beatJudgeTimer > 0) {
     beatJudgeTimer = Math.max(0, beatJudgeTimer - dt);
@@ -1353,8 +1510,7 @@ function frame(now) {
     const hit = Math.pow(Math.max(0, 1 - Math.min(phase, 1 - phase) * 4.6), 2);
     const strip = $('beatStrip');
     if (strip) strip.classList.toggle('hit', hit > 0.35);
-    // 左右向心双游标向中央准星汇合
-    const p1 = phase * 50; // 0 -> 50%
+    const p1 = phase * 50;
     const p2 = ((phase + 0.5) % 1) * 50;
     const l1 = $('beatL1'), r1 = $('beatR1'), l2 = $('beatL2'), r2 = $('beatR2');
     if (l1 && r1 && l2 && r2) {
@@ -1371,7 +1527,7 @@ function frame(now) {
   rain.update(dt, state === 'playing' ? speed : 28, state === 'playing' ? renderYaw : roadAt(renderS).heading, inTunnelNow);
   effects.update(dt);
 
-  if (lastNotice && now - lastNotice > 1350) $('toast').classList.remove('show');
+  if (lastNotice && now - lastNotice > 1450) $('toast').classList.remove('show');
   renderer.render(scene, camera);
   updatePerfHud(realDt);
 }
@@ -1411,7 +1567,6 @@ for (const btn of document.querySelectorAll('[data-control]')) {
 $('autoGasBtn')?.addEventListener('click', (e) => { e.preventDefault(); autoGas = !autoGas; syncTouchControls(); });
 $('lightBtn')?.addEventListener('click', (e) => { e.preventDefault(); toggleHeadlights(); });
 
-// 地图 / 模式 / AI 数量 / 画质 / 车库 绑定
 for (const btn of document.querySelectorAll('[data-map]')) {
   btn.addEventListener('click', () => {
     selectedMapId = btn.dataset.map;
@@ -1424,6 +1579,12 @@ for (const btn of document.querySelectorAll('[data-mode]')) {
     mode = btn.dataset.mode;
     document.querySelectorAll('[data-mode]').forEach((b) => b.classList.toggle('selected', b === btn));
     $('aiCountRow')?.classList.toggle('hidden', mode !== 'race');
+  });
+}
+for (const btn of document.querySelectorAll('[data-laps]')) {
+  btn.addEventListener('click', () => {
+    totalLaps = Math.max(1, Number(btn.dataset.laps) || 3);
+    document.querySelectorAll('[data-laps]').forEach((b) => b.classList.toggle('selected', b === btn));
   });
 }
 for (const btn of document.querySelectorAll('[data-ai]')) {
@@ -1441,15 +1602,8 @@ for (const btn of document.querySelectorAll('.car-chip')) {
 
 $('start').onclick = start;
 $('restart').onclick = start;
-$('backMenu').onclick = () => {
-  state = 'menu';
-  clearAiRacers();
-  $('result').classList.add('hidden');
-  $('menu').classList.remove('hidden');
-  $('hud').classList.add('hidden');
-  s = 30;
-  refreshMenuMeta();
-};
+$('backMenu').onclick = returnToMenu;
+$('pauseMenu').onclick = returnToMenu;
 $('pause').onclick = pause;
 $('resume').onclick = pause;
 $('mute').onclick = () => { audio.setMuted(!audio.muted); $('mute').textContent = audio.muted ? '♫ OFF' : '♫ ON'; };
@@ -1460,16 +1614,15 @@ $('motionToggle')?.addEventListener('click', () => {
   try { localStorage.setItem('akina01_reduce_motion', reduceMotion ? '1' : '0'); } catch {}
   syncPrefsUI();
 });
-/** 三级降级安全复制（兼容 HTTP 非安全源如 http://198.18.0.1:4173） */
+
+/** 三级降级安全复制（兼容 HTTP 非安全源） */
 async function copyTextSafe(text) {
-  // 1. 仅在安全上下文优先使用 Clipboard API
   if (window.isSecureContext && navigator.clipboard?.writeText) {
     try {
       await navigator.clipboard.writeText(text);
       return 'clipboard';
     } catch {}
   }
-  // 2. 自动降级到隐藏 textarea + document.execCommand('copy')
   try {
     const ta = document.createElement('textarea');
     ta.value = text;
@@ -1483,7 +1636,6 @@ async function copyTextSafe(text) {
     document.body.removeChild(ta);
     if (ok) return 'execCommand';
   } catch {}
-  // 3. 兜底弹出带自动全选的输入框提示用户 Ctrl+C
   const modal = $('copyModal');
   const inp = $('copyModalInput');
   if (modal && inp) {
@@ -1536,7 +1688,6 @@ $('rhythmToggle')?.addEventListener('click', () => {
   }
 });
 
-// 初始化默认选中按钮高亮
 document.querySelectorAll('[data-quality]').forEach((b) => b.classList.toggle('selected', b.dataset.quality === quality));
 syncPrefsUI();
 
@@ -1554,6 +1705,12 @@ window.__AKINA__ = {
       quality,
       state,
       s,
+      totalS,
+      trackLength: getTrackLength(),
+      lap: currentLap,
+      totalLaps,
+      lapTimes: lapTimes.slice(),
+      bestLap: bestLapTime,
       speed,
       rpm: rpmNorm,
       gear: lastGear,
@@ -1564,7 +1721,6 @@ window.__AKINA__ = {
       drifting: isDrifting,
       gutter: isGutter,
       inTunnel: inTunnelNow,
-      remaining,
       elapsed,
       offset,
       fps,
@@ -1573,6 +1729,31 @@ window.__AKINA__ = {
       triangles: renderer.info.render.triangles,
       autoGas,
     };
+  },
+  // 供自动化自检与实机定位截图使用
+  setInput(code, down) {
+    if (down) keys.add(code);
+    else keys.delete(code);
+  },
+  clearInput() {
+    keys.clear();
+    touch.clear();
+  },
+  jumpTo(targetS, targetOffset = 0, targetSpeed = 135, yawDelta = 0) {
+    const trackLen = getTrackLength();
+    const wrapped = wrapS(targetS, trackLen);
+    totalS = (currentLap - 1) * trackLen + wrapped;
+    prevTotalS = totalS;
+    s = wrapped;
+    offset = targetOffset;
+    prevOffset = offset;
+    speed = targetSpeed;
+    const p = roadAt(s);
+    yaw = p.heading + yawDelta;
+    prevYaw = yaw;
+    camHeading = p.heading;
+    lateral = -Math.sin(yawDelta) * (speed / 3.6);
+    introTimer = 0;
   },
 };
 

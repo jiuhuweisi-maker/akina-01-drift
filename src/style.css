@@ -16,14 +16,20 @@ canvas{display:block}
 .topright button{pointer-events:auto;background:#0d1a29b8;border:1px solid #a3b6c445;color:#eaf6ff;padding:6px 10px;font-size:14px;min-width:40px}
 .topright button:hover{background:#ec634e;color:#08101b}
 .rank-badge{padding:4px 10px;background:#ff6c4d2a;border:1px solid #ff8b6c;color:#ffd0b8;letter-spacing:.14em;font-weight:900}
-.race-meta{position:absolute;top:86px;left:32px}
-.eyebrow{font-size:12px;letter-spacing:.22em;font-weight:800;color:#f1f8fb}.eyebrow span{color:#91a6b0;font-weight:500;margin-left:8px;font-size:10px}
-.timer{font-size:52px;font-weight:700;letter-spacing:.04em;line-height:1.05}.timer span{font-size:25px;color:#91a7b1}
+.race-meta{position:absolute;top:76px;left:32px}
+.lap-row{display:flex;align-items:center;gap:10px;margin-bottom:6px}
+.lap-badge{padding:3px 10px;background:#ff765c29;border:1px solid #ff876d;color:#ffe6dc;font-size:13px;font-weight:900;letter-spacing:.16em}
+.lap-badge.final{background:#ff355638;border-color:#ff5474;color:#ffd0da;box-shadow:0 0 14px #ff355655}
+.total-time{font-size:12px;font-weight:700;letter-spacing:.14em;color:#9eb5c2}
+.best-lap-row{display:flex;align-items:center;gap:8px;margin-top:4px;font-size:12px;letter-spacing:.14em;color:#94adb8;font-weight:700}
+.best-lap-row b{color:#79ecff;font-size:14px;letter-spacing:.08em}
+.eyebrow{font-size:11px;letter-spacing:.22em;font-weight:800;color:#f1f8fb}.eyebrow span{color:#91a6b0;font-weight:500;margin-left:8px;font-size:10px}
+.timer{font-size:48px;font-weight:700;letter-spacing:.04em;line-height:1.02}.timer span{font-size:23px;color:#91a7b1}
 .timer.urgent{color:#ff5162;text-shadow:0 0 22px #ff2b45cc;animation:urgentPulse .5s ease-in-out infinite alternate}
 @keyframes urgentPulse{from{transform:scale(1)}to{transform:scale(1.04)}}
 .progress{height:2px;width:200px;background:#8ca4ac66;margin-top:10px}.progress div{height:100%;width:0;background:#ff765c;box-shadow:0 0 13px #ff7b64}
 .sector{font-size:12px;letter-spacing:.16em;color:#94a8b6;margin-top:8px}
-.corner{position:absolute;top:86px;right:32px;text-align:right}.corner canvas{margin-left:auto;width:190px;height:116px}.corner-name{font-size:12px;letter-spacing:.12em;color:#b9c6ca}
+.corner{position:absolute;top:76px;right:32px;text-align:right}.corner canvas{margin-left:auto;width:196px;height:126px;background:#050e197a;border:1px solid #7ea4b838;border-radius:4px}.corner-name{font-size:12px;letter-spacing:.12em;color:#b9c6ca;margin-top:5px}
 .combo{position:absolute;left:32px;bottom:98px;opacity:.28;transition:opacity .2s}.combo.active{opacity:1}
 .combo-title{font-size:12px;letter-spacing:.26em;color:#ff8c76;font-weight:700}.combo>div:nth-child(2){font-size:50px;font-weight:800;line-height:1.08}.combo em{font-style:normal;color:#ff795e;font-size:26px;margin-left:7px}
 .combo-bar{height:3px;width:196px;background:#9baeb557;margin:6px 0}.combo-bar i{display:block;height:100%;width:0;background:#ff775f}.combo small{font-size:11px;letter-spacing:.16em;color:#b9c9ce}
@@ -78,12 +84,15 @@ canvas{display:block}
 .car-chip b{font-size:14px;letter-spacing:.06em}.car-chip small{font-size:10px;color:#94adb9}
 .car-chip:hover,.car-chip.selected{border-color:#ff8266;background:#ff705033}
 
-.result-content{max-width:520px;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);text-align:center;width:90%;background:#06111ee8;padding:30px;border:1px solid #8ea8ba40}
-.result-grade{font-size:140px;font-weight:900;line-height:1;color:#ff856a}
-.result-content h2{font-size:40px;margin:0}.result-content p{color:#aebcc5}
-.new-record{display:inline-block;margin-top:8px;padding:4px 12px;border:1px solid #ff9b75;background:#ff6c4d26;color:#ffd0b8;font-size:11px;font-weight:800;letter-spacing:.2em}
-.result-stats{display:flex;justify-content:space-between;border-top:1px solid #adc0c545;border-bottom:1px solid #adc0c545;padding:18px 0;margin:22px 0}
-.result-stats div{display:flex;flex-direction:column;gap:5px}.result-stats small{color:#9db0b9;letter-spacing:.14em}.result-stats b{font-size:28px}
+.result-content{max-width:560px;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);text-align:center;width:92%;background:#06111eef;padding:26px 28px;border:1px solid #8ea8ba48}
+.result-grade{font-size:116px;font-weight:900;line-height:1;color:#ff856a}
+.result-content h2{font-size:36px;margin:0}.result-content p{color:#aebcc5;margin:6px 0 0}
+.new-record{display:inline-block;margin-top:8px;padding:4px 12px;border:1px solid #72e8ff;background:#3bc8ff22;color:#b6f6ff;font-size:11px;font-weight:800;letter-spacing:.2em}
+.result-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;border-top:1px solid #adc0c545;border-bottom:1px solid #adc0c545;padding:16px 0;margin:18px 0 12px}
+.result-stats div{display:flex;flex-direction:column;gap:4px}.result-stats small{color:#9db0b9;letter-spacing:.12em;font-size:11px}.result-stats b{font-size:24px}
+.lap-splits{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-bottom:14px}
+.lap-split-pill{padding:4px 10px;background:#0d1d2ecc;border:1px solid #7fa6bc40;font-size:12px;font-weight:700;letter-spacing:.08em;color:#cfe2ec}
+.lap-split-pill.best{border-color:#68efff;color:#9cf8ff;background:#163d4dcc}
 .text-button{background:none;border:none;color:#a6b6bd;margin-top:14px;letter-spacing:.12em}.text-button:hover{color:#fff}
 
 #touch{position:fixed;inset:0;pointer-events:none;z-index:6}
@@ -125,8 +134,9 @@ canvas{display:block}
   .garage-strip{grid-template-columns:repeat(3,1fr);gap:5px}
   .car-chip{padding:6px 8px}.car-chip b{font-size:12px}
   .topbar{padding:10px 12px}.brand{font-size:16px}.brand small{display:none}.topright{gap:5px;font-size:9px}.topright button{padding:5px 7px;min-width:34px}
-  .race-meta{top:56px;left:12px}.timer{font-size:35px}.timer span{font-size:18px}.progress{width:130px}
-  .corner{top:56px;right:12px}.corner .eyebrow span{display:none}.corner canvas{width:118px;height:74px}.corner-name{font-size:9px}
+  .race-meta{top:52px;left:12px}.lap-badge{font-size:10px;padding:2px 6px}.total-time{font-size:10px}.best-lap-row{font-size:10px}.best-lap-row b{font-size:11px}.timer{font-size:32px}.timer span{font-size:16px}.progress{width:130px}
+  .corner{top:52px;right:12px}.corner .eyebrow span{display:none}.corner canvas{width:124px;height:80px}.corner-name{font-size:9px}
+  .result-stats{grid-template-columns:repeat(2,1fr)}
   .combo{left:12px;bottom:136px}.combo>div:nth-child(2){font-size:34px}.combo-bar{width:124px}
   .speed{right:12px;bottom:132px;width:152px}.speed-line>span{font-size:64px}.speed-line b{font-size:12px}
   .control-hint{display:none}

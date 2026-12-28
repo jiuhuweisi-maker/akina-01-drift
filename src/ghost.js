@@ -14,9 +14,9 @@ function base64UrlToBytes(str) {
   return out;
 }
 
-/** 将跑圈关键帧差分量化压缩为极短 Base64URL 字符串 */
+/** 将单圈关键帧差分量化压缩为极短 Base64URL 字符串（支持闭环单圈最高 90 秒） */
 export function encodeGhost({ map, car, time, score, frames }) {
-  const maxFrames = Math.min(frames.length, 240);
+  const maxFrames = Math.min(frames.length, 360);
   const quantized = [];
   let prevS = 0;
   for (let i = 0; i < maxFrames; i++) {
@@ -29,10 +29,10 @@ export function encodeGhost({ map, car, time, score, frames }) {
     quantized.push([ds, qo, qy]);
   }
   const payload = JSON.stringify({
-    v: 1,
+    v: 2,
     m: map,
     c: car,
-    t: Math.round(time * 10),
+    t: Math.round(time * 100),
     p: Math.round(score),
     f: quantized,
   });
@@ -45,16 +45,17 @@ export function decodeGhost(code) {
     if (!clean) return null;
     const json = new TextDecoder().decode(base64UrlToBytes(clean));
     const obj = JSON.parse(json);
-    if (!obj || obj.v !== 1 || !Array.isArray(obj.f) || obj.f.length < 2) return null;
+    if (!obj || (obj.v !== 1 && obj.v !== 2) || !Array.isArray(obj.f) || obj.f.length < 2) return null;
     let curS = 0;
     const frames = obj.f.map(([ds, qo, qy]) => {
       curS += ds;
       return { s: curS / 2, off: qo / 10, yaw: qy / 50 };
     });
+    const divisor = obj.v === 2 ? 100 : 10;
     return {
       map: obj.m || 'akina',
       car: obj.c || 'ae86',
-      time: (obj.t || 0) / 10,
+      time: (obj.t || 0) / divisor,
       score: obj.p || 0,
       frames,
     };
@@ -81,9 +82,13 @@ export function buildGhostShareUrl(code, map, car) {
   return url.toString();
 }
 
-export function sampleGhostFrame(frames, elapsed, stepSec = 0.25) {
+/** 按单圈时间采样幽灵车状态（闭环自动循环回绕） */
+export function sampleGhostFrame(frames, lapElapsed, stepSec = 0.25) {
   if (!frames || frames.length < 2) return null;
-  const idx = elapsed / stepSec;
+  const totalDur = (frames.length - 1) * stepSec;
+  if (totalDur <= 0) return frames[0];
+  const wrapped = lapElapsed % totalDur;
+  const idx = wrapped / stepSec;
   const i0 = Math.max(0, Math.min(frames.length - 1, Math.floor(idx)));
   const i1 = Math.min(frames.length - 1, i0 + 1);
   const t = Math.max(0, Math.min(1, idx - i0));
@@ -103,7 +108,7 @@ export function createHologramGhostMesh(scene) {
   const holoMat = new THREE.MeshBasicMaterial({
     color: 0x52f2ff,
     transparent: true,
-    opacity: 0.34,
+    opacity: 0.3,
     wireframe: false,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
@@ -112,7 +117,7 @@ export function createHologramGhostMesh(scene) {
     color: 0x9ef9ff,
     wireframe: true,
     transparent: true,
-    opacity: 0.52,
+    opacity: 0.5,
     depthWrite: false,
   });
   const body = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.55, 4.35), holoMat);
