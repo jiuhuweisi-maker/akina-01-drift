@@ -201,6 +201,20 @@ export function createEventManager(scene) {
     thanos: createPedBadgeTexture(PED_SPECS.thanos.badgeText, PED_SPECS.thanos.badgeBg, PED_SPECS.thanos.badgeBorder),
     penguin: createPedBadgeTexture(PED_SPECS.penguin.badgeText, PED_SPECS.penguin.badgeBg, PED_SPECS.penguin.badgeBorder),
   };
+  const sharedBadgeMats = {
+    thanos: new THREE.SpriteMaterial({ map: badgeTextures.thanos, transparent: true, depthWrite: false, toneMapped: false }),
+    penguin: new THREE.SpriteMaterial({ map: badgeTextures.penguin, transparent: true, depthWrite: false, toneMapped: false }),
+  };
+  const sharedFootRingGeo = new THREE.RingGeometry(0.85, 1.25, 24);
+  const sharedFootRingMats = {
+    thanos: new THREE.MeshBasicMaterial({ color: 0xc468ff, transparent: true, opacity: 0.78, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false }),
+    penguin: new THREE.MeshBasicMaterial({ color: 0x5ef0ff, transparent: true, opacity: 0.78, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false }),
+  };
+  const sharedFallbackGeo = new THREE.CapsuleGeometry(0.45, 1.1, 6, 10);
+  const sharedFallbackMats = {
+    thanos: new THREE.MeshStandardMaterial({ color: PED_SPECS.thanos.fallbackColor, roughness: 0.45, emissive: PED_SPECS.thanos.fallbackColor, emissiveIntensity: 0.2 }),
+    penguin: new THREE.MeshStandardMaterial({ color: PED_SPECS.penguin.fallbackColor, roughness: 0.45, emissive: PED_SPECS.penguin.fallbackColor, emissiveIntensity: 0.2 }),
+  };
 
   let activePed = null;
   let pedAlternate = 0;
@@ -228,26 +242,18 @@ export function createEventManager(scene) {
     const modelSlot = new THREE.Group();
     group.add(modelSlot);
 
-    // 极简占位体（模型懒加载完成瞬间自动替换为真实 3D 模型）
-    const fallback = new THREE.Mesh(
-      new THREE.CapsuleGeometry(0.45, spec.targetHeight * 0.5, 6, 10),
-      new THREE.MeshStandardMaterial({ color: spec.fallbackColor, roughness: 0.45, emissive: spec.fallbackColor, emissiveIntensity: 0.2 })
-    );
+    // 极简占位体（复用共享几何体/材质避免内存碎片）
+    const fallback = new THREE.Mesh(sharedFallbackGeo, sharedFallbackMats[kind]);
     fallback.position.y = spec.targetHeight * 0.5;
     modelSlot.add(fallback);
 
-    // 头顶醒目标签牌 + 脚下发光警示底盘
-    const badge = new THREE.Sprite(
-      new THREE.SpriteMaterial({ map: badgeTextures[kind], transparent: true, depthWrite: false, toneMapped: false })
-    );
+    // 头顶醒目标签牌 + 脚下发光警示底盘（共享材质零泄漏）
+    const badge = new THREE.Sprite(sharedBadgeMats[kind]);
     badge.position.y = spec.targetHeight + 0.85;
     badge.scale.set(3.4, 0.85, 1);
     group.add(badge);
 
-    const footRing = new THREE.Mesh(
-      new THREE.RingGeometry(0.85, 1.25, 24),
-      new THREE.MeshBasicMaterial({ color: kind === 'thanos' ? 0xc468ff : 0x5ef0ff, transparent: true, opacity: 0.78, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false })
-    );
+    const footRing = new THREE.Mesh(sharedFootRingGeo, sharedFootRingMats[kind]);
     footRing.rotation.x = -Math.PI / 2;
     footRing.position.y = 0.07;
     group.add(footRing);
@@ -380,11 +386,16 @@ export function createEventManager(scene) {
    * 每帧更新突发事件并返回给 main.js 的反馈事件列表与 HUD 预警文本
    */
   function update(dt, ctx) {
-    const { mapId, s, offset, speed, trackLen, crosswalks = [], playing } = ctx;
+    const { mapId, s, offset, speed, trackLen, crosswalks = [], playing, disabled = false, elapsed = 99 } = ctx;
     const events = [];
     let banner = null;
 
-    if (!playing) {
+    if (!playing || disabled) {
+      if (disabled) {
+        warnGroup.visible = false;
+        strikeGroup.visible = false;
+        if (activePed) clearActivePed();
+      }
       return { events, banner };
     }
 
@@ -394,7 +405,7 @@ export function createEventManager(scene) {
     if (mapId === 'akina') {
       if (lightning.phase === 'idle') {
         lightning.cooldown -= dt;
-        if (lightning.cooldown <= 0 && !isInTunnel(s, 'akina') && speed > 55) {
+        if (elapsed > 2.6 && lightning.cooldown <= 0 && !isInTunnel(s, 'akina') && speed > 55) {
           const fwdMs = speed / 3.6;
           const lookS = wrapS(s + Math.max(48, fwdMs * 1.48), trackLen);
           if (!isInTunnel(lookS, 'akina')) {
@@ -411,6 +422,12 @@ export function createEventManager(scene) {
           }
         }
       } else if (lightning.phase === 'warning') {
+        // 如果落雷点位于隧道内或玩家已驶入隧道，平滑取消避免闪电劈穿隧道顶！
+        if (isInTunnel(s, 'akina') || isInTunnel(lightning.s, 'akina')) {
+          warnGroup.visible = false;
+          lightning.phase = 'idle';
+          lightning.cooldown = 3.0;
+        } else {
         lightning.timer -= dt;
         const prog = 1 - Math.max(0, lightning.timer) / 1.55;
         outerRing.rotation.z += dt * 4.5;
@@ -437,6 +454,7 @@ export function createEventManager(scene) {
             events.push({ type: 'lightning_ambient' });
           }
         }
+        }
       } else if (lightning.phase === 'strike') {
         lightning.timer -= dt;
         const fade = Math.max(0, lightning.timer / 0.48);
@@ -461,7 +479,8 @@ export function createEventManager(scene) {
         else crosswalkCooldowns.set(k, rem - dt);
       }
 
-      if (!activePed && crosswalks.length > 0) {
+      // 发车前 2.2 秒给予沉浸起步窗，之后正常在斑马线前 42~145m 触发过街行人
+      if (!activePed && elapsed > 2.2 && crosswalks.length > 0) {
         for (const cw of crosswalks) {
           if (crosswalkCooldowns.has(cw.id)) continue;
           const distAhead = signedTrackDelta(s, cw.s, trackLen);

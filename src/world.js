@@ -1720,6 +1720,11 @@ export function createWorld(scene, renderer, mapId = activeMapId, quality = 'hig
       }
     },
     dispose() {
+      worldGroup.traverse((obj) => {
+        if (obj.geometry && typeof obj.geometry.dispose === 'function') {
+          obj.geometry.dispose();
+        }
+      });
       scene.remove(worldGroup);
       if (activeEnvMap) activeEnvMap.dispose();
     },
@@ -1750,12 +1755,14 @@ export function createBeatGates(scene) {
     const max = Math.floor(len / 34) + 2;
     mesh = new THREE.InstancedMesh(geo, mat, max);
     const dummy = new THREE.Object3D();
+    dummy.rotation.order = 'YXZ';
     let count = 0;
     for (let s = 38; s < len - 20; s += 38) {
       const p = roadAt(s, mapId);
-      dummy.position.set(p.x, p.y + 0.058, p.z);
-      dummy.rotation.set(0, p.heading, 0);
-      dummy.scale.set(1, 1, 1);
+      const pitch = Math.asin(THREE.MathUtils.clamp(p.slope, -0.3, 0.3));
+      dummy.position.set(p.x, p.y + 0.062, p.z);
+      dummy.rotation.set(pitch, p.heading, 0);
+      dummy.scale.set((p.roadHalf * 1.84) / 12.2, 1, 1);
       dummy.updateMatrix();
       if (count < max) mesh.setMatrixAt(count++, dummy.matrix);
     }

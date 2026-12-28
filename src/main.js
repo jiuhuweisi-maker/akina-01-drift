@@ -39,6 +39,7 @@ import { createEventManager } from './events.js';
 import {
   getRecordedAiList,
   saveRecordedAi,
+  deleteRecordedAi,
   clearRecordedAi,
   exportRecordedAiJson,
   importRecordedAiJson,
@@ -163,6 +164,7 @@ function spawnAiRacers() {
       carId: cid,
       name: rec ? `★${rec.name}` : spec.shortName,
       recorded: rec,
+      startPhaseOffset: rec ? i * 0.38 : 0, // 多台亲录 AI 起步错位，绝不叠模穿车
       rig,
       totalS: startTotalS,
       s: startS,
@@ -243,6 +245,21 @@ function syncRecordedAiUI() {
       ? (useRecordedAi ? `亲录AI: 开 (${list.length}条)` : `亲录AI: 关 (${list.length}条)`)
       : '亲录AI: 0条';
     btn.classList.toggle('selected', useRecordedAi && list.length > 0);
+  }
+  const slotsEl = $('recordedAiSlots');
+  if (slotsEl) {
+    slotsEl.classList.toggle('hidden', list.length === 0);
+    slotsEl.innerHTML = list.map((item) =>
+      `<span class="rec-slot-pill">★ ${item.name} · ${fmtLapTime(item.lapTime)}<button type="button" data-del-rec="${item.id}" title="删除此条">×</button></span>`
+    ).join('');
+    slotsEl.querySelectorAll('[data-del-rec]').forEach((delBtn) => {
+      delBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        deleteRecordedAi(selectedMapId, delBtn.dataset.delRec);
+        syncRecordedAiUI();
+        notify('已删除该条亲录 AI 数据', true);
+      });
+    });
   }
   const startBtn = $('start');
   if (startBtn) {
@@ -683,6 +700,8 @@ function returnToMenu() {
   $('result').classList.add('hidden');
   $('hud').classList.add('hidden');
   $('touch').classList.add('hidden');
+  $('toast')?.classList.remove('show');
+  $('eventAlert')?.classList.remove('show');
   $('menu').classList.remove('hidden');
   audio.updateGutter(0, 0);
   audio.setEnvironment({ inTunnel: false, comboMul: 1, playing: false });
@@ -692,6 +711,13 @@ function returnToMenu() {
   s = 0;
   offset = 0;
   yaw = roadAt(0).heading;
+  velHeading = yaw;
+  camReady = false;
+  const p0 = roadAt(0);
+  playerCar.root.position.set(p0.x, p0.y + 0.015, p0.z);
+  playerCar.root.rotation.y = p0.heading;
+  playerCar.shell.rotation.set(0, 0, 0);
+  playerCar.shell.position.y = 0;
   refreshMenuMeta();
 }
 
@@ -780,6 +806,12 @@ function showResult() {
   if (earnedEl) {
     earnedEl.textContent = `+${totalEarned} CR 改装金币（余额 ¥${newBalance.toLocaleString()}）`;
   }
+  // 录制 AI 完赛时展示「立即去人机对战挑战刚录制的 AI」一键按钮，并适配次按钮文案
+  $('challengeRecAiBtn')?.classList.toggle('hidden', !(mode === 'record_ai' && lastRecordedEntry));
+  const copyBtn = $('copyGhostBtn');
+  if (copyBtn) {
+    copyBtn.textContent = mode === 'record_ai' ? '导出亲录 AI (JSON)' : '复制 Ghost 分享链接';
+  }
   refreshMenuMeta();
 }
 
@@ -848,6 +880,23 @@ function handleLapCompletion(trackLen) {
   sectorMask = 0;
 
   if (mode === 'record_ai') {
+    // 保证末帧里程严格贴合终点接缝（若刚 wrap 回 0 附近则改为 trackLen - 0.05，避免跨圈插值抖动）
+    const lastF = aiRecFrames[aiRecFrames.length - 1];
+    if (lastF && lastF.s < trackLen * 0.2 && aiRecFrames.length > 10) {
+      lastF.s = trackLen - 0.05;
+      lastF.t = lapDur;
+    } else {
+      aiRecFrames.push({
+        t: lapDur,
+        s: trackLen - 0.05,
+        off: offset,
+        yaw,
+        spd: speed,
+        drift: isDrifting,
+        boost: isBoosting || turboBurstTimer > 0,
+        brake: false,
+      });
+    }
     const spec = getCarSpec(selectedCarId);
     const saved = saveRecordedAi({
       mapId: selectedMapId,
@@ -907,7 +956,7 @@ function updateAiRacers(dt) {
       // ================================================================
       // 玩家亲录王牌 AI：1:1 复刻你亲自跑出来的走线、漂移、刹车与开氮气时刻！
       // ================================================================
-      const sample = sampleRecordedAi(ai.recorded, elapsed, trackLen, diffCfg.paceScale);
+      const sample = sampleRecordedAi(ai.recorded, elapsed + (ai.startPhaseOffset || 0), trackLen, diffCfg.paceScale);
       if (sample) {
         ai.totalS = sample.totalS;
         ai.s = sample.s;
@@ -1015,10 +1064,11 @@ function updateAiRacers(dt) {
     }
 
     const p = roadAt(ai.s);
+    const aiRoadPitch = Math.asin(THREE.MathUtils.clamp(p.slope || 0, -0.25, 0.25));
     ai.rig.root.position.set(p.x + p.rightX * ai.offset, p.y + 0.015, p.z + p.rightZ * ai.offset);
     ai.rig.root.rotation.y = ai.yaw;
     ai.rig.shell.rotation.z = THREE.MathUtils.damp(ai.rig.shell.rotation.z, -driftVisual * 0.16, 6, dt);
-    ai.rig.shell.rotation.x = THREE.MathUtils.damp(ai.rig.shell.rotation.x, aiBoosting ? 0.045 : aiBraking ? -0.04 : 0.01, 6, dt);
+    ai.rig.shell.rotation.x = THREE.MathUtils.damp(ai.rig.shell.rotation.x, aiRoadPitch + (aiBoosting ? 0.045 : aiBraking ? -0.04 : 0.01), 6, dt);
     ai.rig.updateWheels(ai.speed, driftVisual * 1.35, dt);
     ai.rig.setLightState({ brake: aiBraking, drift: aiDrifting, boost: aiBoosting }, dt);
     // AI 开启氮气时真实喷射蓝白尾焰！
@@ -1545,10 +1595,11 @@ function updatePhysics(dt, isSlowMo = false) {
   suspHeaveVel += heaveAcc * dt;
   suspHeave = THREE.MathUtils.clamp(suspHeave + suspHeaveVel * dt, -0.07, 0.07);
 
+  const roadSlopePitch = Math.asin(THREE.MathUtils.clamp(p.slope || 0, -0.25, 0.25)) * Math.cos(wrapAngle(yaw - p.heading));
   playerCar.root.position.set(p.x + p.rightX * offset, p.y + 0.015, p.z + p.rightZ * offset);
   playerCar.root.rotation.y = yaw;
   playerCar.shell.rotation.z = suspRoll;
-  playerCar.shell.rotation.x = suspPitch;
+  playerCar.shell.rotation.x = roadSlopePitch + suspPitch;
   playerCar.shell.position.y = suspHeave;
   playerCar.setLightState({ brake: brake > 0 || handbrake, drift: drifting, boost, turboBurst: inTurboBurst }, dt);
   playerCar.updateWheels(speed, steering, dt);
@@ -1709,8 +1760,13 @@ function updateHUD(angle = 0, gear = 1, drifting = false) {
 
   const lapBadge = $('lapBadge');
   if (lapBadge) {
-    lapBadge.textContent = `LAP ${currentLap} / ${totalLaps}`;
-    lapBadge.classList.toggle('final', currentLap === totalLaps && totalLaps > 1);
+    if (mode === 'record_ai') {
+      lapBadge.textContent = 'REC 1 / 1';
+      lapBadge.classList.add('final');
+    } else {
+      lapBadge.textContent = `LAP ${currentLap} / ${totalLaps}`;
+      lapBadge.classList.toggle('final', currentLap === totalLaps && totalLaps > 1);
+    }
   }
   if ($('totalTime')) $('totalTime').textContent = `TOTAL ${fmtLapTime(elapsed)}`;
   if ($('bestLap')) $('bestLap').textContent = fmtLapTime(bestLapTime || records[selectedMapId]?.bestLap || 0);
@@ -2191,7 +2247,7 @@ function frame(now) {
   updateCamera(dt, t, renderS, renderOffset, renderYaw);
   world.updateLights(renderS, dt, camera.position);
 
-  // 更新跑图突发事件（秋名山落雷 + 赛博涩谷斑马线灭霸/凑企鹅）
+  // 更新跑图突发事件（录制 AI 模式保持纯净赛道免干扰；正常竞速发车 2.2s 后激活）
   const evOut = eventManager.update(dt, {
     mapId: selectedMapId,
     s: renderS,
@@ -2200,6 +2256,8 @@ function frame(now) {
     trackLen,
     crosswalks: world.getCrosswalks ? world.getCrosswalks() : [],
     playing: state === 'playing',
+    disabled: mode === 'record_ai',
+    elapsed,
   });
   activeEventBanner = evOut.banner;
   for (const ev of evOut.events) {
@@ -2263,6 +2321,7 @@ function resize() {
     autoGas = true;
     syncTouchControls();
   }
+  syncBgmUI();
   if (state === 'playing') $('touch').classList.toggle('hidden', !isTouch());
 }
 
@@ -2406,7 +2465,7 @@ $('clearAiBtn')?.addEventListener('click', () => {
 
 function syncBgmUI() {
   const on = audio.bgmEnabled;
-  if ($('bgmBtn')) $('bgmBtn').textContent = on ? 'BGM ON' : 'BGM OFF';
+  if ($('bgmBtn')) $('bgmBtn').textContent = isTouch() ? (on ? '♪BGM' : '♪OFF') : (on ? 'BGM ON' : 'BGM OFF');
   const mb = $('bgmMenuToggle');
   if (mb) {
     mb.textContent = on ? 'BGM: 开' : 'BGM: 关';
@@ -2498,7 +2557,20 @@ $('copyModalSelectBtn')?.addEventListener('click', () => {
   notify(ok ? '已复制 Ghost 分享链接' : '已全选链接，请按 Ctrl+C 复制', true);
 });
 
+$('challengeRecAiBtn')?.addEventListener('click', () => {
+  mode = 'race';
+  useRecordedAi = true;
+  document.querySelectorAll('[data-mode]').forEach((b) => b.classList.toggle('selected', b.dataset.mode === 'race'));
+  syncModeRows();
+  start();
+});
+
 $('copyGhostBtn')?.addEventListener('click', async () => {
+  if (mode === 'record_ai') {
+    const json = exportRecordedAiJson(selectedMapId);
+    openCopyFallbackModal(json, '复制当前地图亲录 AI 数据（JSON，可发给朋友导入）：');
+    return;
+  }
   if (!lastGhostCode) { notify('暂无可分享的跑圈记录', true); return; }
   const url = buildGhostShareUrl(lastGhostCode, selectedMapId, selectedCarId);
   const via = await copyTextSafe(url);
