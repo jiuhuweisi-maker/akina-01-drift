@@ -576,72 +576,125 @@ canvas{display:block}
 body.reduce-motion .jelly-btn,body.reduce-motion .side-drawer,body.reduce-motion .quick-config-pop{transition-duration:.12s!important}
 
 /* =========================================================================
-   移动端响应式布局（保留中央 3D 车身视野 + 底部圆角弹性抽屉 + 零溢出）
+   移动端响应式布局（桌面端不受影响；手机端极致紧凑通透，把中屏视野完全还给赛道）
    ========================================================================= */
 @media(max-width:750px){
-  .beat-strip{bottom:auto;top:164px;width:min(86vw,260px);height:14px}
-  .gimmick-hud{width:162px;font-size:9px;margin-top:6px}
-  .perf-hud{top:46px;font-size:9px;padding:3px 7px}
+  .beat-strip{bottom:auto;top:96px;width:min(74vw,210px);height:12px}
+  .gimmick-hud{width:112px;font-size:8px;margin-top:3px;gap:4px}
+  .gimmick-hud .gimmick-bar{height:3px}
+  .gimmick-hud em{min-width:24px}
+  .perf-hud{top:34px;font-size:8px;padding:2px 6px}
 
   #menu.overlay{
     background:
-      linear-gradient(180deg,rgba(4,10,20,.72) 0%,transparent 18%,transparent 52%,rgba(4,10,20,.92) 86%);
+      linear-gradient(180deg,rgba(4,10,20,.68) 0%,transparent 16%,transparent 54%,rgba(4,10,20,.92) 88%);
   }
   .menu-shell{
-    padding:calc(10px + env(safe-area-inset-top,0px)) 12px calc(12px + env(safe-area-inset-bottom,0px));
-    justify-content:space-between;gap:8px;
+    padding:calc(8px + env(safe-area-inset-top,0px)) 10px calc(10px + env(safe-area-inset-bottom,0px));
+    justify-content:space-between;gap:6px;
   }
-  .menu-top{font-size:11px;letter-spacing:.1em;gap:6px;flex-wrap:wrap}
+  .menu-top{font-size:11px;letter-spacing:.1em;gap:5px;flex-wrap:wrap}
   .menu-top-left{gap:5px;white-space:nowrap}
-  .menu-top-actions{gap:5px;flex:0 0 auto}
+  .menu-top-actions{gap:4px;flex:0 0 auto}
   .menu-top-right{display:none}
-  .top-action-btn{padding:4px 8px;font-size:11px;gap:4px;white-space:nowrap}
+  .top-action-btn{padding:4px 7px;font-size:10px;gap:3px;white-space:nowrap}
   .bgm-unlock-pill{display:none}
-  /* 移动端将主控制区沉在下半屏，上半屏 42% 完整展示雨夜 3D 实车与赛道！ */
+  .rotate-hint{top:calc(46px + env(safe-area-inset-top,0px));padding:6px 9px;gap:7px;border-radius:10px}
+  .rotate-icon{font-size:14px}
+  .rotate-copy b{font-size:11px}
+  .rotate-copy small{display:none}
+  .rotate-actions .chip{padding:4px 7px;font-size:10px}
+
+  /* 移动端将主控制区压实沉在下半屏，上半屏留出完整 3D 实车视野 */
   .menu-body{
     flex-direction:column;align-items:stretch;justify-content:flex-end;
-    gap:8px;flex:1;padding:0;
+    gap:6px;flex:1;padding:0;
   }
-  .menu-panel{width:100%;gap:7px}
-  .menu-panel h1{font-size:40px;line-height:.88}
-  .overline{font-size:10px}
-  .race-summary-bar{padding:4px;gap:4px}
-  .summary-pill{padding:5px 8px;font-size:11px}
-  .quick-config-pop{padding:10px 11px;gap:7px;bottom:calc(100% + 8px)}
-  .cfg-row{gap:4px}.chip{padding:5px 8px;font-size:11px}
-  .primary{padding:11px 14px;font-size:16px}
-  .car-info-card{width:100%;padding:9px 11px}
-  .stat-bars{display:grid;grid-template-columns:1fr 1fr;gap:4px 10px;margin-top:7px}
-  .upgrade-rows{display:grid;grid-template-columns:1fr 1fr;gap:5px 8px}
-  .upg-row{grid-template-columns:50px 1fr 44px;gap:4px;font-size:10px}
-  .garage-strip{grid-template-columns:repeat(3,1fr);gap:5px}
-  .car-chip{padding:6px 8px}.car-chip b{font-size:12px}
+  .menu-panel{width:100%;gap:5px}
+  .menu-panel h1{font-size:34px;line-height:.88}
+  .overline{font-size:9px}
+  .race-summary-bar{padding:3px;gap:4px}
+  .summary-pill{padding:4px 7px;font-size:10px}
+  .quick-config-pop{padding:9px 10px;gap:6px;bottom:calc(100% + 6px)}
+  .cfg-row{gap:4px}.chip{padding:4px 7px;font-size:10px}
+  .primary{padding:9px 12px;font-size:15px}
+  .car-info-card{width:100%;padding:7px 10px}
+  .car-title-wrap b{font-size:13px}
+  .car-title-wrap small{font-size:10px}
+  .stat-bars{display:grid;grid-template-columns:1fr 1fr;gap:3px 8px;margin-top:5px}
+  .upgrade-rows{display:grid;grid-template-columns:1fr 1fr;gap:4px 6px}
+  .upg-row{grid-template-columns:46px 1fr 40px;gap:4px;font-size:9px}
+  .garage-strip{grid-template-columns:repeat(3,1fr);gap:4px}
+  .car-chip{padding:5px 7px}.car-chip b{font-size:11px}.car-chip small{font-size:9px}
 
-  /* 移动端抽屉自动转为底部弹性 Bottom Sheet，单手好按且绝不裁切 */
+  /* 移动端抽屉自动转为底部弹性 Bottom Sheet */
   .side-drawer{
     top:auto;left:10px;right:10px;bottom:calc(10px + env(safe-area-inset-bottom,0px));
-    width:auto;max-height:78vh;border-radius:16px;
+    width:auto;max-height:76vh;border-radius:14px;
     transform:translate3d(0,calc(100% + 24px),0) scale(.96);
   }
   .side-drawer.is-open{transform:translate3d(0,0,0) scale(1)}
-  .drawer-head{padding:13px 15px 11px}
-  .drawer-body{padding:12px 15px 15px;gap:13px}
+  .drawer-head{padding:11px 14px 9px}
+  .drawer-body{padding:10px 14px 14px;gap:11px}
 
-  .topbar{padding:8px 10px}.brand{font-size:15px}.brand small,#modeLabel{display:none}.topright{gap:4px;font-size:9px}.topright button{padding:4px 6px;min-width:30px;font-size:11px}
-  .rec-badge{padding:2px 6px;font-size:9px}
-  .race-meta{top:52px;left:12px}.lap-badge{font-size:10px;padding:2px 6px}.total-time{font-size:10px}.best-lap-row{font-size:10px}.best-lap-row b{font-size:11px}.timer{font-size:32px}.timer #timerCs{font-size:16px}.progress{width:130px}
-  .corner-alert,.event-alert{top:198px;max-width:86vw;padding:6px 12px;gap:8px}.corner-alert span,.event-alert span{font-size:18px}.corner-alert b,.event-alert b{font-size:12px;white-space:nowrap}.corner-alert small,.event-alert small{font-size:9px}
-  .corner{top:52px;right:12px}.corner .eyebrow span{display:none}.corner canvas{width:124px;height:80px}.zone-pill{font-size:9px;padding:1px 6px}.corner-name{font-size:9px}
+  /* 竖屏驾驶 HUD：极简边角、半透明通透、绝不遮挡中屏赛道 */
+  .topbar{padding:calc(5px + env(safe-area-inset-top,0px)) 8px 4px;background:linear-gradient(rgba(5,16,28,.52),transparent)}
+  .brand{font-size:12px;letter-spacing:.08em}.brand small,.brand .slash,#modeLabel{display:none}
+  .topright{gap:3px;font-size:9px}
+  .topright button{padding:3px 5px;min-width:26px;font-size:10px;background:rgba(10,24,38,.54);border-color:rgba(163,182,196,.28)}
+  .rank-badge,.rec-badge{padding:2px 5px;font-size:8px;letter-spacing:.08em}
+
+  .race-meta{top:calc(36px + env(safe-area-inset-top,0px));left:8px}
+  .lap-row{gap:4px;margin-bottom:2px}
+  .lap-badge{font-size:9px;padding:1px 5px}
+  .race-meta .total-time,.race-meta .eyebrow,.race-meta .best-lap-row,.race-meta .progress,.race-meta .sector{display:none}
+  .timer{font-size:21px;line-height:1}.timer #timerCs{font-size:11px}
+  .ghost-delta{margin-top:2px;font-size:9px}
+
+  .corner{top:calc(36px + env(safe-area-inset-top,0px));right:8px}
+  .corner .eyebrow,.corner .zone-pill,.corner .corner-name{display:none}
+  .corner canvas{width:84px;height:54px;opacity:.8;background:rgba(5,14,25,.42)}
+
+  .corner-alert,.event-alert{top:calc(96px + env(safe-area-inset-top,0px));max-width:78vw;padding:3px 9px;gap:6px;border-left-width:3px;background:rgba(6,15,26,.68)}
+  .corner-alert span,.event-alert span{font-size:14px}
+  .corner-alert b,.event-alert b{font-size:11px;white-space:nowrap}
+  .corner-alert small,.event-alert small{display:none}
+
+  .combo{left:10px;bottom:calc(96px + env(safe-area-inset-bottom,0px));opacity:0}
+  .combo.active{opacity:.92}
+  .combo-title{font-size:9px;letter-spacing:.14em}
+  .combo>div:nth-child(2){font-size:22px}.combo em{font-size:13px;margin-left:4px}
+  .combo-bar{width:86px;height:2px;margin:3px 0}.combo small{font-size:8px}
+
+  .speed{right:10px;bottom:calc(94px + env(safe-area-inset-bottom,0px));width:108px}
+  .speed-line{gap:5px}
+  .speed-line>span{font-size:34px}
+  .speed-line>div{gap:2px}
+  .speed-line b{font-size:9px}
+  .speed-line small{font-size:9px}
+  .speed-line small span{font-size:13px}
+  .tach{margin:4px 0 3px;height:3px}
+  .boost-row{margin:3px 0 0;gap:5px;font-size:8px;letter-spacing:.08em}
+  .boost-bar{height:3px}
+  .speed-footer{display:none}
+
+  /* 竖屏触控按键：通透轻玻璃、尺寸紧凑贴边，完全透过看到路面 */
+  #touch button{background:rgba(8,22,38,.36);border:1px solid rgba(212,233,238,.42);box-shadow:0 2px 10px rgba(2,11,23,.35)}
+  #touch .auto-gas-btn{padding:3px 7px;font-size:8px;letter-spacing:.06em;background:rgba(8,22,38,.42)}
+  #touch .auto-gas-btn.active{background:rgba(16,52,72,.58)}
+  .touch-mini-row{gap:4px}
+  .touch-mini-row .aux-btn{padding:3px 8px;min-width:44px;height:22px;font-size:9px;background:rgba(44,58,72,.52)}
+  .touch-left{bottom:calc(10px + env(safe-area-inset-bottom,0px));left:calc(8px + env(safe-area-inset-left,0px));gap:6px;padding:2px}
+  .touch-left .steer-btn{width:56px;height:50px;border-radius:13px;font-size:30px}
+  .touch-right-wrap{bottom:calc(10px + env(safe-area-inset-bottom,0px));right:calc(8px + env(safe-area-inset-right,0px));gap:5px}
+  .touch-right{gap:6px}
+  .touch-right .boost-btn{width:58px;height:48px;border-radius:13px;font-size:11px;background:rgba(12,46,70,.46)}
+  .touch-right .drift-btn{width:66px;height:52px;border-radius:14px;font-size:12px;background:rgba(210,82,58,.48)}
+
   .result-stats{grid-template-columns:repeat(2,1fr)}
-  .combo{left:12px;bottom:146px}.combo>div:nth-child(2){font-size:32px}.combo-bar{width:120px}
-  .speed{right:12px;bottom:146px;width:148px}.speed-line>span{font-size:60px}.speed-line b{font-size:12px}
-  .touch-left{left:calc(10px + env(safe-area-inset-left,0px));gap:8px}
-  .touch-right-wrap{right:calc(10px + env(safe-area-inset-right,0px))}
-  .touch-left .steer-btn{width:68px;height:64px;font-size:38px}
-  .touch-right .drift-btn{width:82px;height:68px;font-size:14px}
-  .touch-right .boost-btn{width:72px;height:62px;font-size:12px}
   .control-hint{display:none}
-  .toast{top:30%;font-size:16px}
+  .toast{top:calc(132px + env(safe-area-inset-top,0px));font-size:12px;letter-spacing:.08em}
+  .beat-judge{top:26%;font-size:24px}
 }
 
 /* 移动端关闭全屏 SVG 噪点滤镜，显著减少移动 GPU 带宽、糊感与发热 */
@@ -650,82 +703,131 @@ body.reduce-motion .jelly-btn,body.reduce-motion .side-drawer,body.reduce-motion
 }
 
 /* =========================================================================
-   手机横屏专属紧凑布局（兼容 844×390 / 667×375 / 915×412 等手机横屏视口）
+   手机横屏专属极简视野布局（仅手机横屏生效，桌面端 100% 保持原样）
    ========================================================================= */
 body.is-mobile-landscape .control-hint{display:none}
 body.is-mobile-landscape .menu-shell{
-  padding:calc(8px + env(safe-area-inset-top,0px)) calc(16px + env(safe-area-inset-right,0px)) calc(8px + env(safe-area-inset-bottom,0px)) calc(16px + env(safe-area-inset-left,0px));
+  padding:calc(6px + env(safe-area-inset-top,0px)) calc(14px + env(safe-area-inset-right,0px)) calc(6px + env(safe-area-inset-bottom,0px)) calc(14px + env(safe-area-inset-left,0px));
 }
-body.is-mobile-landscape .menu-top{font-size:11px;letter-spacing:.14em}
+body.is-mobile-landscape .menu-top{font-size:11px;letter-spacing:.12em}
 body.is-mobile-landscape .menu-top-right{display:none}
-body.is-mobile-landscape .top-action-btn{padding:4px 9px;font-size:11px}
+body.is-mobile-landscape .top-action-btn{padding:3px 8px;font-size:10px}
 body.is-mobile-landscape .menu-body{
   flex-direction:row;align-items:flex-end;justify-content:space-between;
-  gap:12px;padding:4px 0 8px;
+  gap:10px;padding:2px 0 6px;
 }
-body.is-mobile-landscape .menu-panel{width:min(330px,46vw);gap:6px}
-body.is-mobile-landscape .menu-panel h1{font-size:40px;line-height:.86}
-body.is-mobile-landscape .overline{font-size:10px}
-body.is-mobile-landscape .race-summary-bar{padding:4px;gap:4px}
-body.is-mobile-landscape .summary-pill{padding:4px 8px;font-size:11px}
-body.is-mobile-landscape .primary{padding:9px 14px;font-size:15px}
-body.is-mobile-landscape .car-info-card{width:min(248px,34vw);padding:8px 10px}
-body.is-mobile-landscape .car-title-wrap b{font-size:13px}
-body.is-mobile-landscape .car-title-wrap small{font-size:10px}
-body.is-mobile-landscape .stat-bars{gap:3px;margin-top:6px}
-body.is-mobile-landscape .garage-strip{grid-template-columns:repeat(6,1fr);gap:6px}
-body.is-mobile-landscape .car-chip{padding:5px 7px}
-body.is-mobile-landscape .car-chip b{font-size:11px}
-body.is-mobile-landscape .car-chip small{font-size:9px}
+body.is-mobile-landscape .menu-panel{width:min(300px,42vw);gap:5px}
+body.is-mobile-landscape .menu-panel h1{font-size:34px;line-height:.86}
+body.is-mobile-landscape .overline{font-size:9px}
+body.is-mobile-landscape .race-summary-bar{padding:3px;gap:3px}
+body.is-mobile-landscape .summary-pill{padding:3px 7px;font-size:10px}
+body.is-mobile-landscape .primary{padding:8px 12px;font-size:14px}
+body.is-mobile-landscape .car-info-card{width:min(228px,32vw);padding:7px 9px}
+body.is-mobile-landscape .car-title-wrap b{font-size:12px}
+body.is-mobile-landscape .car-title-wrap small{font-size:9px}
+body.is-mobile-landscape .stat-bars{gap:2px;margin-top:5px}
+body.is-mobile-landscape .garage-strip{grid-template-columns:repeat(6,1fr);gap:5px}
+body.is-mobile-landscape .car-chip{padding:4px 6px}
+body.is-mobile-landscape .car-chip b{font-size:10px}
+body.is-mobile-landscape .car-chip small{font-size:8px}
 body.is-mobile-landscape .side-drawer{
-  top:8px;bottom:8px;right:calc(8px + env(safe-area-inset-right,0px));left:auto;
-  width:min(360px,54vw);max-height:none;border-radius:12px;
+  top:6px;bottom:6px;right:calc(6px + env(safe-area-inset-right,0px));left:auto;
+  width:min(340px,50vw);max-height:none;border-radius:12px;
   transform:translate3d(calc(100% + 24px),0,0) scale(.96);
 }
 body.is-mobile-landscape .side-drawer.is-open{transform:translate3d(0,0,0) scale(1)}
-body.is-mobile-landscape .quick-config-pop{max-height:66vh;overflow-y:auto;padding:9px 10px}
-body.is-mobile-landscape .topbar{padding:6px calc(14px + env(safe-area-inset-right,0px)) 6px calc(14px + env(safe-area-inset-left,0px))}
-body.is-mobile-landscape .brand{font-size:15px}
-body.is-mobile-landscape .brand small,body.is-mobile-landscape #modeLabel{display:none}
-body.is-mobile-landscape .topright{gap:5px;font-size:10px}
-body.is-mobile-landscape .topright button{padding:4px 7px;min-width:30px;font-size:11px}
-body.is-mobile-landscape .race-meta{top:42px;left:calc(14px + env(safe-area-inset-left,0px))}
-body.is-mobile-landscape .lap-badge{font-size:10px;padding:2px 6px}
-body.is-mobile-landscape .total-time,body.is-mobile-landscape .best-lap-row{font-size:10px}
-body.is-mobile-landscape .eyebrow{display:none}
-body.is-mobile-landscape .timer{font-size:28px}
-body.is-mobile-landscape .timer #timerCs{font-size:14px}
-body.is-mobile-landscape .progress{width:128px;margin-top:4px}
-body.is-mobile-landscape .sector{font-size:10px;margin-top:4px}
-body.is-mobile-landscape .corner{top:42px;right:calc(14px + env(safe-area-inset-right,0px))}
-body.is-mobile-landscape .corner .eyebrow{display:none}
-body.is-mobile-landscape .corner canvas{width:118px;height:72px}
-body.is-mobile-landscape .zone-pill,body.is-mobile-landscape .corner-name{font-size:9px;margin-top:2px}
-body.is-mobile-landscape .corner-alert,body.is-mobile-landscape .event-alert{top:42px;padding:5px 12px}
-body.is-mobile-landscape .combo{left:calc(182px + env(safe-area-inset-left,0px));bottom:calc(14px + env(safe-area-inset-bottom,0px))}
-body.is-mobile-landscape .combo>div:nth-child(2){font-size:28px}
-body.is-mobile-landscape .combo em{font-size:16px}
-body.is-mobile-landscape .combo-bar{width:110px}
-body.is-mobile-landscape .speed{right:calc(234px + env(safe-area-inset-right,0px));bottom:calc(12px + env(safe-area-inset-bottom,0px));width:136px}
-body.is-mobile-landscape .speed-line>span{font-size:44px}
-body.is-mobile-landscape .speed-line b{font-size:11px}
-body.is-mobile-landscape .speed-line small{font-size:10px}
-body.is-mobile-landscape .speed-line small span{font-size:15px}
-body.is-mobile-landscape .tach{margin:6px 0 4px}
-body.is-mobile-landscape .speed-footer{font-size:9px}
-body.is-mobile-landscape .touch-left{bottom:calc(10px + env(safe-area-inset-bottom,0px));left:calc(12px + env(safe-area-inset-left,0px));gap:8px}
-body.is-mobile-landscape .touch-left .steer-btn{width:68px;height:60px;font-size:36px}
-body.is-mobile-landscape .touch-right-wrap{bottom:calc(10px + env(safe-area-inset-bottom,0px));right:calc(12px + env(safe-area-inset-right,0px));gap:6px}
+body.is-mobile-landscape .quick-config-pop{max-height:68vh;overflow-y:auto;padding:8px 9px}
+
+/* 横屏驾驶 HUD：贴顶贴角极简信息，中屏 80% 视野零遮挡 */
+body.is-mobile-landscape .topbar{
+  padding:4px calc(10px + env(safe-area-inset-right,0px)) 2px calc(10px + env(safe-area-inset-left,0px));
+  background:linear-gradient(rgba(5,16,28,.45),transparent);
+}
+body.is-mobile-landscape .brand{font-size:12px;letter-spacing:.08em}
+body.is-mobile-landscape .brand small,body.is-mobile-landscape .brand .slash,body.is-mobile-landscape #modeLabel{display:none}
+body.is-mobile-landscape .topright{gap:4px;font-size:9px}
+body.is-mobile-landscape .topright button{padding:3px 6px;min-width:26px;font-size:10px;background:rgba(10,24,38,.52);border-color:rgba(163,182,196,.26)}
+body.is-mobile-landscape .rank-badge,body.is-mobile-landscape .rec-badge{padding:2px 6px;font-size:8px}
+
+body.is-mobile-landscape .race-meta{top:28px;left:calc(10px + env(safe-area-inset-left,0px))}
+body.is-mobile-landscape .lap-row{gap:4px;margin-bottom:2px}
+body.is-mobile-landscape .lap-badge{font-size:9px;padding:1px 5px}
+body.is-mobile-landscape .race-meta .total-time,
+body.is-mobile-landscape .race-meta .eyebrow,
+body.is-mobile-landscape .race-meta .best-lap-row,
+body.is-mobile-landscape .race-meta .progress,
+body.is-mobile-landscape .race-meta .sector{display:none}
+body.is-mobile-landscape .timer{font-size:20px;line-height:1}
+body.is-mobile-landscape .timer #timerCs{font-size:11px}
+body.is-mobile-landscape .ghost-delta{margin-top:2px;font-size:9px}
+body.is-mobile-landscape .gimmick-hud{width:110px;font-size:8px;margin-top:3px;gap:4px}
+body.is-mobile-landscape .gimmick-hud .gimmick-bar{height:3px}
+body.is-mobile-landscape .gimmick-hud em{min-width:24px}
+
+body.is-mobile-landscape .corner{top:30px;right:calc(10px + env(safe-area-inset-right,0px))}
+body.is-mobile-landscape .corner .eyebrow,
+body.is-mobile-landscape .corner .zone-pill,
+body.is-mobile-landscape .corner .corner-name{display:none}
+body.is-mobile-landscape .corner canvas{width:78px;height:50px;opacity:.78;background:rgba(5,14,25,.38)}
+
+body.is-mobile-landscape .corner-alert,body.is-mobile-landscape .event-alert{
+  top:5px;padding:3px 10px;gap:6px;border-left-width:3px;background:rgba(6,15,26,.72);
+}
+body.is-mobile-landscape .corner-alert span,body.is-mobile-landscape .event-alert span{font-size:14px}
+body.is-mobile-landscape .corner-alert b,body.is-mobile-landscape .event-alert b{font-size:11px}
+body.is-mobile-landscape .corner-alert small,body.is-mobile-landscape .event-alert small{display:none}
+
+body.is-mobile-landscape .combo{
+  left:calc(132px + env(safe-area-inset-left,0px));
+  bottom:calc(10px + env(safe-area-inset-bottom,0px));
+  opacity:0;
+}
+body.is-mobile-landscape .combo.active{opacity:.92}
+body.is-mobile-landscape .combo-title{font-size:9px;letter-spacing:.14em}
+body.is-mobile-landscape .combo>div:nth-child(2){font-size:22px}
+body.is-mobile-landscape .combo em{font-size:13px;margin-left:4px}
+body.is-mobile-landscape .combo-bar{width:84px;height:2px;margin:3px 0}
+body.is-mobile-landscape .combo small{font-size:8px}
+
+body.is-mobile-landscape .speed{
+  right:calc(168px + env(safe-area-inset-right,0px));
+  bottom:calc(8px + env(safe-area-inset-bottom,0px));
+  width:100px;
+}
+body.is-mobile-landscape .speed-line{gap:5px}
+body.is-mobile-landscape .speed-line>span{font-size:30px}
+body.is-mobile-landscape .speed-line>div{gap:2px}
+body.is-mobile-landscape .speed-line b{font-size:9px}
+body.is-mobile-landscape .speed-line small{font-size:9px}
+body.is-mobile-landscape .speed-line small span{font-size:12px}
+body.is-mobile-landscape .tach{margin:3px 0 2px;height:3px}
+body.is-mobile-landscape .boost-row{margin:2px 0 0;gap:4px;font-size:8px;letter-spacing:.06em}
+body.is-mobile-landscape .boost-bar{height:3px}
+body.is-mobile-landscape .speed-footer{display:none}
+
+/* 横屏触控键：极致轻盈半透明、紧凑贴双底角，视野完全畅通 */
+body.is-mobile-landscape #touch button{
+  background:rgba(8,22,38,.34);
+  border:1px solid rgba(212,233,238,.42);
+  box-shadow:0 2px 10px rgba(2,11,23,.32);
+}
+body.is-mobile-landscape .touch-left{bottom:calc(8px + env(safe-area-inset-bottom,0px));left:calc(10px + env(safe-area-inset-left,0px));gap:6px;padding:2px}
+body.is-mobile-landscape .touch-left .steer-btn{width:54px;height:48px;border-radius:12px;font-size:28px}
+body.is-mobile-landscape .touch-right-wrap{bottom:calc(8px + env(safe-area-inset-bottom,0px));right:calc(10px + env(safe-area-inset-right,0px));gap:5px}
 body.is-mobile-landscape .touch-mini-row{gap:4px}
-body.is-mobile-landscape .touch-mini-row .aux-btn{padding:4px 9px;min-width:48px;height:26px;font-size:10px}
-body.is-mobile-landscape #touch .auto-gas-btn{padding:3px 8px;font-size:9px}
-body.is-mobile-landscape .touch-right .boost-btn{width:68px;height:58px;font-size:12px}
-body.is-mobile-landscape .touch-right .drift-btn{width:76px;height:62px;font-size:13px}
-body.is-mobile-landscape .toast{top:34%;font-size:17px}
-body.is-mobile-landscape .result-content{padding:16px 20px;max-height:92vh;overflow-y:auto}
-body.is-mobile-landscape .result-grade{font-size:64px}
-body.is-mobile-landscape .result-content h2{font-size:24px}
-body.is-mobile-landscape .result-stats{padding:10px 0;margin:10px 0 8px}
-body.is-mobile-landscape .result-stats b{font-size:18px}
-body.is-mobile-landscape .beat-strip{top:44px;bottom:auto;width:210px;height:14px}
-body.is-mobile-landscape .perf-hud{top:38px;font-size:9px}
+body.is-mobile-landscape .touch-mini-row .aux-btn{padding:2px 7px;min-width:42px;height:21px;font-size:9px;background:rgba(44,58,72,.48)}
+body.is-mobile-landscape #touch .auto-gas-btn{padding:2px 6px;font-size:8px;letter-spacing:.04em;background:rgba(8,22,38,.42)}
+body.is-mobile-landscape #touch .auto-gas-btn.active{background:rgba(16,52,72,.58)}
+body.is-mobile-landscape .touch-right{gap:6px}
+body.is-mobile-landscape .touch-right .boost-btn{width:54px;height:46px;border-radius:12px;font-size:10px;background:rgba(12,46,70,.44)}
+body.is-mobile-landscape .touch-right .drift-btn{width:62px;height:50px;border-radius:13px;font-size:11px;background:rgba(210,82,58,.46)}
+
+body.is-mobile-landscape .toast{top:42px;font-size:12px;letter-spacing:.08em}
+body.is-mobile-landscape .beat-judge{top:26%;font-size:24px}
+body.is-mobile-landscape .result-content{padding:14px 18px;max-height:92vh;overflow-y:auto}
+body.is-mobile-landscape .result-grade{font-size:56px}
+body.is-mobile-landscape .result-content h2{font-size:22px}
+body.is-mobile-landscape .result-stats{padding:9px 0;margin:8px 0 6px}
+body.is-mobile-landscape .result-stats b{font-size:16px}
+body.is-mobile-landscape .beat-strip{top:34px;bottom:auto;width:190px;height:12px}
+body.is-mobile-landscape .perf-hud{top:32px;font-size:8px}

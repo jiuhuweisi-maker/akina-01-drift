@@ -53,12 +53,7 @@ const $ = (id) => document.getElementById(id);
 
 function isTouch() {
   const minSide = Math.min(innerWidth, innerHeight);
-  return (
-    matchMedia('(pointer:coarse)').matches ||
-    minSide < 520 ||
-    innerWidth < 750 ||
-    (('ontouchstart' in window || navigator.maxTouchPoints > 0) && minSide < 900)
-  );
+  return matchMedia('(pointer:coarse)').matches || minSide <= 560 || innerWidth < 750;
 }
 
 function isMobileLandscape() {
@@ -819,7 +814,8 @@ function syncOrientationUI() {
   document.body.classList.toggle('is-mobile-portrait', port);
   const banner = $('rotateHintBanner');
   if (banner) {
-    const shouldShow = port && !rotateHintDismissed && !activeDrawer && (state === 'menu' || state === 'playing');
+    // 仅在竖屏主菜单提示横屏，驾驶中彻底隐藏避免遮挡左上计时与右上小地图
+    const shouldShow = port && !rotateHintDismissed && !activeDrawer && state === 'menu';
     banner.classList.toggle('hidden', !shouldShow);
   }
 }
