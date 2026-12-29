@@ -330,11 +330,51 @@ function isTailMaterialName(name) {
   return /tail|taillight|brake_?light|brek_?emiss|stop_?light|lamps_emissive/.test(n);
 }
 
-/** 优化材质：关闭 transmission 额外 pass，保留车漆镜面与轮胎哑光对比 */
+const isMobileRuntime = () =>
+  typeof window !== 'undefined' &&
+  (window.matchMedia?.('(pointer:coarse)').matches || Math.min(window.innerWidth, window.innerHeight) < 600);
+
+/**
+ * 优化材质：
+ * - 关闭 transmission 额外渲染 pass，保留车漆镜面与轮胎哑光对比；
+ * - 移动端将 glTF 扩展生成的重型 MeshPhysicalMaterial（clearcoat/specular）无损收敛为高效 PBR MeshStandardMaterial，
+ *   完整保留全部颜色/法线/粗糙度/金属度/自发光贴图与高反光车漆质感，显著减轻手机 GPU 负载、切车卡顿与发热。
+ */
 function tuneMaterial(mat) {
   if (!mat) return mat;
-  const m = mat.clone();
+  const mobile = isMobileRuntime();
+  let m;
+  if (mobile && mat.isMeshPhysicalMaterial) {
+    m = new THREE.MeshStandardMaterial({
+      name: mat.name || '',
+      color: mat.color ? mat.color.clone() : new THREE.Color(0xffffff),
+      map: mat.map || null,
+      normalMap: mat.normalMap || null,
+      normalScale: mat.normalScale ? mat.normalScale.clone() : new THREE.Vector2(1, 1),
+      roughnessMap: mat.roughnessMap || null,
+      metalnessMap: mat.metalnessMap || null,
+      aoMap: mat.aoMap || null,
+      aoMapIntensity: mat.aoMapIntensity ?? 1,
+      emissive: mat.emissive ? mat.emissive.clone() : new THREE.Color(0x000000),
+      emissiveMap: mat.emissiveMap || null,
+      emissiveIntensity: mat.emissiveIntensity ?? 1,
+      roughness: mat.roughness ?? 0.38,
+      metalness: mat.metalness ?? 0.22,
+      transparent: mat.transparent || (mat.transmission > 0),
+      opacity: mat.transmission > 0 ? Math.min(mat.opacity ?? 1, 0.52) : (mat.opacity ?? 1),
+      alphaTest: mat.alphaTest ?? 0,
+      side: mat.side ?? THREE.FrontSide,
+      vertexColors: !!mat.vertexColors,
+      flatShading: !!mat.flatShading,
+    });
+  } else {
+    m = mat.clone();
+  }
   const name = (m.name || '').toLowerCase();
+
+  for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'emissiveMap']) {
+    if (m[k]) m[k].anisotropy = mobile ? 2 : 4;
+  }
 
   if ('transmission' in m && m.transmission > 0) {
     m.transmission = 0;
@@ -356,8 +396,10 @@ function tuneMaterial(mat) {
       m.roughness = 0.35;
       m.metalness = 0.72;
     } else if (/paint|body|chrome|trim|metal|rim|wheel|exterior/.test(name)) {
-      m.envMapIntensity = 1.45;
-      if ('clearcoat' in m) {
+      m.envMapIntensity = mobile ? 1.55 : 1.45;
+      if (mobile) {
+        m.roughness = Math.min(m.roughness ?? 0.24, 0.22);
+      } else if ('clearcoat' in m) {
         m.clearcoat = Math.max(m.clearcoat || 0, 0.75);
         m.clearcoatRoughness = Math.min(m.clearcoatRoughness ?? 0.12, 0.14);
       }

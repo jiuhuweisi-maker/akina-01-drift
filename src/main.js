@@ -52,20 +52,67 @@ import {
 const $ = (id) => document.getElementById(id);
 
 function isTouch() {
-  return matchMedia('(pointer:coarse)').matches || innerWidth < 750;
+  const minSide = Math.min(innerWidth, innerHeight);
+  return (
+    matchMedia('(pointer:coarse)').matches ||
+    minSide < 520 ||
+    innerWidth < 750 ||
+    (('ontouchstart' in window || navigator.maxTouchPoints > 0) && minSide < 900)
+  );
 }
+
+function isMobileLandscape() {
+  return isTouch() && innerWidth > innerHeight && innerHeight <= 560;
+}
+
+function isMobilePortrait() {
+  return isTouch() && innerHeight >= innerWidth * 1.05;
+}
+
+const RES_PRESET_KEY = 'akina01_res_preset';
+const QUALITY_KEY = 'akina01_quality';
+const RES_PRESETS = {
+  smooth: { label: '流畅', desc: '省电稳帧' },
+  standard: { label: '标准', desc: '均衡清晰' },
+  high: { label: '高清', desc: '锐利抗锯齿' },
+  native: { label: '原生', desc: '满血像素' },
+};
+
+function computePresetDpr(preset) {
+  const ndpr = Math.max(1, Math.min(window.devicePixelRatio || 1, 3));
+  if (preset === 'smooth') return 0.75;
+  if (preset === 'standard') {
+    return ndpr >= 1.5 ? +Math.min(1.4, ndpr * 0.65).toFixed(2) : 1.0;
+  }
+  if (preset === 'high') {
+    return ndpr >= 1.5 ? +Math.min(2.0, ndpr * 0.85).toFixed(2) : 1.25;
+  }
+  // native（原生高分屏拉满，1× 普通屏提供 1.5× 超采样抗锯齿以拉开真实画质差异）
+  return ndpr >= 1.5 ? +ndpr.toFixed(2) : 1.5;
+}
+
+let quality = isTouch() ? 'low' : 'high';
+let resolutionPreset = 'high';
+try {
+  const savedQ = localStorage.getItem(QUALITY_KEY);
+  if (savedQ === 'low' || savedQ === 'high') quality = savedQ;
+  const savedRes = localStorage.getItem(RES_PRESET_KEY);
+  if (savedRes && RES_PRESETS[savedRes]) resolutionPreset = savedRes;
+} catch {}
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(72, innerWidth / innerHeight, 0.1, 460);
-const renderer = new THREE.WebGLRenderer({ antialias: !isTouch(), powerPreference: 'high-performance' });
+const renderer = new THREE.WebGLRenderer({
+  antialias: true,
+  powerPreference: 'high-performance',
+  stencil: false,
+});
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.18;
 
-let quality = isTouch() ? 'low' : 'high';
 function getTargetDpr() {
-  const maxDpr = quality === 'low' ? (isTouch() ? 1.0 : 1.05) : (isTouch() ? 1.2 : 1.5);
-  return Math.min(devicePixelRatio || 1, maxDpr);
+  return computePresetDpr(resolutionPreset);
 }
 let currentDpr = getTargetDpr();
 let targetDpr = currentDpr;
@@ -75,8 +122,7 @@ $('game').appendChild(renderer.domElement);
 
 renderer.domElement.addEventListener('webglcontextlost', (e) => {
   e.preventDefault();
-  keys.clear();
-  touch.clear();
+  clearAllInputs(true);
   if (state === 'playing') pause();
   notify('图形上下文暂时回收，正在自动恢复...', true);
 });
@@ -319,6 +365,7 @@ function toggleQuickConfig(forceState = null) {
 }
 
 function openDrawer(name) {
+  clearAllInputs(false);
   toggleQuickConfig(false);
   activeDrawer = name;
   const backdrop = $('drawerBackdrop');
@@ -326,7 +373,11 @@ function openDrawer(name) {
   setOverlayOpen($('settingsDrawer'), name === 'settings');
   setOverlayOpen($('recorderDrawer'), name === 'recorder');
   if (name === 'recorder') syncRecordedAiUI();
-  if (name === 'settings') syncGhostUI();
+  if (name === 'settings') {
+    syncGhostUI();
+    syncResolutionUI();
+  }
+  syncOrientationUI();
 }
 
 function closeDrawers() {
@@ -334,6 +385,7 @@ function closeDrawers() {
   setOverlayOpen($('drawerBackdrop'), false);
   setOverlayOpen($('settingsDrawer'), false);
   setOverlayOpen($('recorderDrawer'), false);
+  syncOrientationUI();
 }
 
 function syncGhostUI() {
@@ -501,9 +553,16 @@ function renderUpgradePanel() {
   });
 }
 
-// 输入与车辆物理状态
+// 输入与车辆物理状态（多点触控按 pointerId 独立追踪，杜绝双指串键或卡键）
 const keys = new Set();
 const touch = new Set();
+const activeTouchPointers = new Map(); // pointerId -> { kind: 'steer'|'btn', control: string, btn: HTMLElement|null }
+let rotateHintDismissed = false;
+let lastLayoutLandscape = innerWidth > innerHeight;
+let hudAccum = 0;
+let minimapStaticCanvas = null;
+let minimapStaticKey = '';
+let minimapTransform = null;
 let autoGas = isTouch();
 let autoGasUserToggled = false;
 let s = 0;
@@ -649,6 +708,10 @@ function syncTouchControls() {
   }
   const mainBtn = $('touchMainBtn');
   if (mainBtn) {
+    // 切换 AUTO 时若正按着主辅键，先从活跃指针移除，防止旧 control 残留卡键
+    for (const [pid, rec] of activeTouchPointers) {
+      if (rec.btn === mainBtn) activeTouchPointers.delete(pid);
+    }
     if (autoGas) {
       mainBtn.dataset.control = 'slow';
       mainBtn.textContent = 'BRAKE';
@@ -658,9 +721,140 @@ function syncTouchControls() {
       mainBtn.textContent = 'GO';
       mainBtn.classList.remove('is-brake');
     }
-    touch.delete('gas');
-    touch.delete('slow');
-    mainBtn.classList.remove('pressed');
+    syncTouchFromPointers();
+  }
+}
+
+function syncTouchFromPointers() {
+  touch.clear();
+  for (const rec of activeTouchPointers.values()) {
+    if (rec.control) touch.add(rec.control);
+  }
+  document.querySelectorAll('#touch [data-control]').forEach((btn) => {
+    const ctl = btn.dataset.control;
+    btn.classList.toggle('pressed', !!ctl && touch.has(ctl));
+  });
+}
+
+function clearAllInputs(resetSteer = false) {
+  keys.clear();
+  activeTouchPointers.clear();
+  touch.clear();
+  activeSteerPointerId = null;
+  touchSteerHold = 0;
+  if (resetSteer) steering = 0;
+  document.querySelectorAll('#touch .pressed').forEach((el) => el.classList.remove('pressed'));
+}
+
+function getFullscreenElement() {
+  return document.fullscreenElement || document.webkitFullscreenElement || null;
+}
+
+function syncFullscreenUI() {
+  const isFs = !!getFullscreenElement();
+  const menuLbl = $('menuFullscreenLabel');
+  if (menuLbl) menuLbl.textContent = isFs ? '✕ 退出全屏' : '⛶ 全屏';
+  const hudBtn = $('fullscreenBtn');
+  if (hudBtn) {
+    hudBtn.textContent = isFs ? '✕' : '⛶';
+    hudBtn.title = isFs ? '退出网页全屏' : '进入网页全屏';
+  }
+}
+
+async function tryLockLandscape() {
+  if (!isTouch()) return false;
+  try {
+    if (screen.orientation && typeof screen.orientation.lock === 'function') {
+      await screen.orientation.lock('landscape');
+      return true;
+    }
+  } catch {}
+  return false;
+}
+
+async function toggleFullscreen(wantLandscape = false) {
+  clearAllInputs(true);
+  const isFs = !!getFullscreenElement();
+  const root = document.documentElement;
+  if (isFs) {
+    try {
+      if (document.exitFullscreen) await document.exitFullscreen();
+      else if (document.webkitExitFullscreen) await document.webkitExitFullscreen();
+    } catch {}
+    try { screen.orientation?.unlock?.(); } catch {}
+    syncFullscreenUI();
+    notify('已退出网页全屏', true);
+    return;
+  }
+  let entered = false;
+  try {
+    if (root.requestFullscreen) {
+      await root.requestFullscreen({ navigationUI: 'hide' });
+      entered = true;
+    } else if (root.webkitRequestFullscreen) {
+      await root.webkitRequestFullscreen();
+      entered = true;
+    }
+  } catch {}
+  if (entered) {
+    if (wantLandscape || isTouch()) {
+      const locked = await tryLockLandscape();
+      if (locked) rotateHintDismissed = true;
+    }
+    syncFullscreenUI();
+    syncOrientationUI();
+    notify('已进入网页全屏', true);
+  } else {
+    // 兼容 iOS Safari 等不支持标准 Fullscreen API 的手机浏览器
+    window.scrollTo(0, 1);
+    if (wantLandscape) await tryLockLandscape();
+    notify('当前浏览器限制网页全屏，请横持手机或添加到主屏幕畅玩', true);
+  }
+}
+
+function syncOrientationUI() {
+  const land = isMobileLandscape();
+  const port = isMobilePortrait();
+  document.body.classList.toggle('is-mobile-landscape', land);
+  document.body.classList.toggle('is-mobile-portrait', port);
+  const banner = $('rotateHintBanner');
+  if (banner) {
+    const shouldShow = port && !rotateHintDismissed && !activeDrawer && (state === 'menu' || state === 'playing');
+    banner.classList.toggle('hidden', !shouldShow);
+  }
+}
+
+function syncResolutionUI() {
+  const meta = $('resMetaText');
+  const info = RES_PRESETS[resolutionPreset] || RES_PRESETS.high;
+  const rw = renderer.domElement.width || Math.round(innerWidth * currentDpr);
+  const rh = renderer.domElement.height || Math.round(innerHeight * currentDpr);
+  if (meta) {
+    meta.textContent = `${info.label} · ${rw}×${rh} (${currentDpr.toFixed(2)}×)`;
+  }
+  document.querySelectorAll('[data-res]').forEach((b) => {
+    b.classList.toggle('selected', b.dataset.res === resolutionPreset);
+  });
+}
+
+function setResolutionPreset(preset, { silent = false } = {}) {
+  if (!RES_PRESETS[preset]) return;
+  resolutionPreset = preset;
+  try { localStorage.setItem(RES_PRESET_KEY, resolutionPreset); } catch {}
+  targetDpr = getTargetDpr();
+  currentDpr = targetDpr;
+  renderer.setPixelRatio(currentDpr);
+  renderer.setSize(innerWidth, innerHeight);
+  syncResolutionUI();
+  document.querySelectorAll('[data-res]').forEach((b) => {
+    const active = b.dataset.res === resolutionPreset;
+    b.classList.toggle('selected', active);
+    if (active && !silent) triggerJelly(b);
+  });
+  if (!silent) {
+    const rw = renderer.domElement.width;
+    const rh = renderer.domElement.height;
+    notify(`分辨率：${RES_PRESETS[preset].label} (${rw}×${rh} · ${currentDpr.toFixed(2)}×)`, true);
   }
 }
 
@@ -710,9 +904,7 @@ function switchCar(carId) {
 
 function setQuality(q) {
   quality = q === 'low' ? 'low' : 'high';
-  targetDpr = getTargetDpr();
-  currentDpr = Math.min(currentDpr, targetDpr);
-  renderer.setPixelRatio(currentDpr);
+  try { localStorage.setItem(QUALITY_KEY, quality); } catch {}
   world.setQuality(quality);
   rain.setQuality(quality);
   effects.setQuality(quality);
@@ -721,6 +913,7 @@ function setQuality(q) {
     b.classList.toggle('selected', active);
     if (active) triggerJelly(b);
   });
+  syncResolutionUI();
 }
 
 function toggleHeadlights() {
@@ -875,6 +1068,7 @@ function reset() {
 
 function start() {
   if (launchTimer) { clearTimeout(launchTimer); launchTimer = null; }
+  clearAllInputs(true);
   closeDrawers();
   toggleQuickConfig(false);
   $('menu')?.classList.remove('menu-launching');
@@ -886,6 +1080,8 @@ function start() {
   setOverlayOpen($('pauseScreen'), false);
   $('hud').classList.remove('hidden');
   $('touch').classList.toggle('hidden', !isTouch());
+  syncOrientationUI();
+  syncFullscreenUI();
   const mapName = getActiveMap().name;
   const hasAceRec = aiDifficulty === 'ace' && !!getPreferredRecordedAi(selectedMapId);
   const diffLabel = aiDifficulty === 'ace' ? (hasAceRec ? '车神·亲录' : '车神') : aiDifficulty === 'rookie' ? '新秀' : '老手';
@@ -905,6 +1101,7 @@ function start() {
 
 /** 从主菜单点火出发：按钮果冻回弹 + 菜单四向弹性退场 + 3D 镜头同步推进切入赛道 */
 function launchFromMenu() {
+  if (isTouch() && getFullscreenElement()) tryLockLandscape();
   if (state !== 'menu') { start(); return; }
   closeDrawers();
   toggleQuickConfig(false);
@@ -920,6 +1117,7 @@ function launchFromMenu() {
 
 function returnToMenu() {
   if (launchTimer) { clearTimeout(launchTimer); launchTimer = null; }
+  clearAllInputs(true);
   state = 'menu';
   clearAiRacers();
   closeDrawers();
@@ -932,6 +1130,7 @@ function returnToMenu() {
   $('toast')?.classList.remove('show');
   $('eventAlert')?.classList.remove('show');
   setOverlayOpen($('menu'), true);
+  syncOrientationUI();
   audio.updateGutter(0, 0);
   audio.setEnvironment({ inTunnel: false, comboMul: 1, playing: false });
   audio.setMenuAmbient(true);
@@ -953,19 +1152,23 @@ function returnToMenu() {
 
 function beginFinish() {
   if (state !== 'playing') return;
+  clearAllInputs(true);
   bankCombo();
   state = 'finishing';
   finishTimer = 1.1;
   $('touch').classList.add('hidden');
   $('timer')?.classList.remove('urgent');
+  syncOrientationUI();
   notify(mode === 'race' ? `FINISH  //  第 ${playerRank} 名` : `FINISH  //  总成绩 ${fmtLapTime(elapsed)}`, true);
 }
 
 function showResult() {
+  clearAllInputs(true);
   state = 'result';
   $('hud').classList.add('hidden');
   $('touch').classList.add('hidden');
   setOverlayOpen($('result'), true);
+  syncOrientationUI();
   audio.updateGutter(0, 0);
   audio.setEnvironment({ inTunnel: false, comboMul: 1, playing: false });
   audio.setMenuAmbient(true);
@@ -1047,16 +1250,20 @@ function showResult() {
 
 function pause() {
   if (state === 'playing') {
+    clearAllInputs(true);
     state = 'paused';
     setOverlayOpen($('pauseScreen'), true);
     $('touch').classList.add('hidden');
+    syncOrientationUI();
     audio.updateGutter(0, 0);
     audio.setEnvironment({ inTunnel: false, comboMul: 1, playing: false });
     audio.suspend();
   } else if (state === 'paused') {
+    clearAllInputs(true);
     state = 'playing';
     setOverlayOpen($('pauseScreen'), false);
     $('touch').classList.toggle('hidden', !isTouch());
+    syncOrientationUI();
     audio.resume();
     last = performance.now();
   }
@@ -2015,8 +2222,12 @@ function updatePhysics(dt, isSlowMo = false) {
 
 function updateHUD(angle = 0, gear = 1, drifting = false) {
   const curLapElapsed = Math.max(0, elapsed - lapStartTime);
-  const timerEl = $('timer');
-  timerEl.innerHTML = `${String(Math.floor(curLapElapsed / 60)).padStart(2, '0')}:${String(Math.floor(curLapElapsed % 60)).padStart(2, '0')}<span>.${String(Math.floor((curLapElapsed % 1) * 100)).padStart(2, '0')}</span>`;
+  const timerMainEl = $('timerMain');
+  const timerCsEl = $('timerCs');
+  if (timerMainEl && timerCsEl) {
+    timerMainEl.textContent = `${String(Math.floor(curLapElapsed / 60)).padStart(2, '0')}:${String(Math.floor(curLapElapsed % 60)).padStart(2, '0')}`;
+    timerCsEl.textContent = `.${String(Math.floor((curLapElapsed % 1) * 100)).padStart(2, '0')}`;
+  }
 
   const lapBadge = $('lapBadge');
   if (lapBadge) {
@@ -2155,13 +2366,20 @@ function updateHUD(angle = 0, gear = 1, drifting = false) {
   drawMap();
 }
 
-/** 绘制完整闭环赛道小地图（含起终点线、AI、幽灵车与玩家位置） */
-function drawMap() {
+/** 离屏预绘闭环赛道底图，避免每帧重复描边 300+ 个路径点 */
+function ensureMinimapStatic() {
   const w = canvas.width;
   const h = canvas.height;
-  ctx.clearRect(0, 0, w, h);
+  const key = `${selectedMapId}|${w}x${h}`;
+  if (minimapStaticCanvas && minimapStaticKey === key && minimapTransform) return;
+
   const { points, bounds } = getMinimapData(selectedMapId);
   if (!points || points.length < 3) return;
+  if (!minimapStaticCanvas) minimapStaticCanvas = document.createElement('canvas');
+  minimapStaticCanvas.width = w;
+  minimapStaticCanvas.height = h;
+  const sctx = minimapStaticCanvas.getContext('2d');
+  sctx.clearRect(0, 0, w, h);
 
   const pad = 14;
   const spanX = Math.max(1, bounds.maxX - bounds.minX);
@@ -2169,39 +2387,55 @@ function drawMap() {
   const scale = Math.min((w - pad * 2) / spanX, (h - pad * 2) / spanZ);
   const ox = (w - spanX * scale) * 0.5 - bounds.minX * scale;
   const oz = (h - spanZ * scale) * 0.5 - bounds.minZ * scale;
+  minimapTransform = { ox, oz, scale };
+  minimapStaticKey = key;
 
   const toX = (x) => ox + x * scale;
   const toY = (z) => oz + z * scale;
 
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-  ctx.beginPath();
+  sctx.lineCap = 'round';
+  sctx.lineJoin = 'round';
+  sctx.beginPath();
   for (let i = 0; i < points.length; i++) {
     const px = toX(points[i].x);
     const py = toY(points[i].z);
-    if (i === 0) ctx.moveTo(px, py);
-    else ctx.lineTo(px, py);
+    if (i === 0) sctx.moveTo(px, py);
+    else sctx.lineTo(px, py);
   }
-  ctx.closePath();
+  sctx.closePath();
 
-  ctx.strokeStyle = 'rgba(110,145,165,0.34)';
-  ctx.lineWidth = 8;
-  ctx.stroke();
+  sctx.strokeStyle = 'rgba(110,145,165,0.34)';
+  sctx.lineWidth = 8;
+  sctx.stroke();
 
-  ctx.strokeStyle = selectedMapId === 'shibuya' ? '#ff64ba' : '#c8dde4';
-  ctx.lineWidth = 2;
-  ctx.stroke();
+  sctx.strokeStyle = selectedMapId === 'shibuya' ? '#ff64ba' : '#c8dde4';
+  sctx.lineWidth = 2;
+  sctx.stroke();
 
   // 起终点白条标记
   const sf = roadAt(0);
   const sfX = toX(sf.x);
   const sfY = toY(sf.z);
-  ctx.strokeStyle = '#ffffff';
-  ctx.lineWidth = 2.5;
-  ctx.beginPath();
-  ctx.moveTo(sfX - sf.rightX * 5.5, sfY - sf.rightZ * 5.5);
-  ctx.lineTo(sfX + sf.rightX * 5.5, sfY + sf.rightZ * 5.5);
-  ctx.stroke();
+  sctx.strokeStyle = '#ffffff';
+  sctx.lineWidth = 2.5;
+  sctx.beginPath();
+  sctx.moveTo(sfX - sf.rightX * 5.5, sfY - sf.rightZ * 5.5);
+  sctx.lineTo(sfX + sf.rightX * 5.5, sfY + sf.rightZ * 5.5);
+  sctx.stroke();
+}
+
+/** 绘制完整闭环赛道小地图（复用静态底图 + 仅更新车辆动态圆点） */
+function drawMap() {
+  const w = canvas.width;
+  const h = canvas.height;
+  ensureMinimapStatic();
+  if (!minimapStaticCanvas || !minimapTransform) return;
+  ctx.clearRect(0, 0, w, h);
+  ctx.drawImage(minimapStaticCanvas, 0, 0);
+
+  const { ox, oz, scale } = minimapTransform;
+  const toX = (x) => ox + x * scale;
+  const toY = (z) => oz + z * scale;
 
   // 全息 Ghost 点
   if (ghostMesh.visible) {
@@ -2258,7 +2492,8 @@ function expAlpha(k, dt) {
 
 function updateCamera(dt, t, renderS, renderOffset, renderYaw) {
   const p = playerCar.root.position;
-  const mobile = innerWidth < 750;
+  // 仅竖屏手机拉远相机适应窄高画面；横屏手机直接享受宽屏黄金机位
+  const mobile = innerWidth < 750 && innerHeight >= innerWidth;
   const road = roadAt(renderS);
 
   if (state === 'menu') {
@@ -2403,24 +2638,13 @@ function updateCamera(dt, t, renderS, renderOffset, renderYaw) {
 }
 
 function updateAdaptiveDpr(realDt) {
-  dprCooldown = Math.max(0, dprCooldown - realDt);
   frameAccum += realDt;
   frameSamples++;
-  if (frameAccum >= 0.75) {
+  if (frameAccum >= 0.6) {
     const avgMs = (frameAccum / frameSamples) * 1000;
     fps = Math.round(1000 / Math.max(1, avgMs));
-    frameAccum = 0; frameSamples = 0;
-    if (dprCooldown <= 0) {
-      if (avgMs > 22 && currentDpr > 0.75) {
-        currentDpr = Math.max(0.75, +(currentDpr - 0.15).toFixed(2));
-        renderer.setPixelRatio(currentDpr);
-        dprCooldown = 1.5;
-      } else if (avgMs < 13.5 && currentDpr < targetDpr) {
-        currentDpr = Math.min(targetDpr, +(currentDpr + 0.1).toFixed(2));
-        renderer.setPixelRatio(currentDpr);
-        dprCooldown = 2.0;
-      }
-    }
+    frameAccum = 0;
+    frameSamples = 0;
   }
 }
 
@@ -2430,7 +2654,8 @@ function updatePerfHud(dt) {
   if (perfHudTimer >= 0.25) {
     perfHudTimer = 0;
     const info = renderer.info.render;
-    $('perfHud').textContent = `${selectedMapId.toUpperCase()} | ${selectedCarId.toUpperCase()} | L${currentLap}/${totalLaps} | FPS ${fps} | DPR ${currentDpr.toFixed(2)} | CALLS ${info.calls} | TRIS ${info.triangles}`;
+    const resLabel = RES_PRESETS[resolutionPreset]?.label || resolutionPreset;
+    $('perfHud').textContent = `${selectedMapId.toUpperCase()} | ${selectedCarId.toUpperCase()} | ${resLabel} ${renderer.domElement.width}×${renderer.domElement.height} (${currentDpr.toFixed(2)}×) | FPS ${fps} | CALLS ${info.calls} | TRIS ${info.triangles}`;
   }
 }
 
@@ -2469,7 +2694,12 @@ function frame(now) {
     playerCar.root.rotation.y = renderYaw;
 
     if (state === 'playing') {
-      updateHUD(slipAngleDeg, lastGear, isDrifting || comboHold > 0);
+      hudAccum += realDt;
+      const hudStep = isTouch() ? 0.033 : 0;
+      if (hudAccum >= hudStep) {
+        hudAccum = 0;
+        updateHUD(slipAngleDeg, lastGear, isDrifting || comboHold > 0);
+      }
     }
   } else if (state === 'finishing') {
     finishTimer -= realDt;
@@ -2578,21 +2808,46 @@ function frame(now) {
 }
 
 function resize() {
+  const nowLandscape = innerWidth > innerHeight;
+  if (nowLandscape !== lastLayoutLandscape) {
+    lastLayoutLandscape = nowLandscape;
+    clearAllInputs(true);
+  }
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
   targetDpr = getTargetDpr();
-  currentDpr = Math.min(currentDpr, targetDpr);
-  renderer.setSize(innerWidth, innerHeight);
+  currentDpr = targetDpr;
   renderer.setPixelRatio(currentDpr);
+  renderer.setSize(innerWidth, innerHeight);
   if (isTouch() && !autoGasUserToggled) {
     autoGas = true;
     syncTouchControls();
   }
   syncBgmUI();
+  syncFullscreenUI();
+  syncOrientationUI();
+  syncResolutionUI();
   if (state === 'playing') $('touch').classList.toggle('hidden', !isTouch());
 }
 
 window.addEventListener('resize', resize);
+window.addEventListener('orientationchange', () => {
+  clearAllInputs(true);
+  setTimeout(resize, 80);
+});
+try {
+  screen.orientation?.addEventListener?.('change', () => {
+    clearAllInputs(true);
+    setTimeout(resize, 60);
+  });
+} catch {}
+for (const evName of ['fullscreenchange', 'webkitfullscreenchange']) {
+  document.addEventListener(evName, () => {
+    clearAllInputs(true);
+    syncFullscreenUI();
+    setTimeout(resize, 60);
+  });
+}
 window.addEventListener('keydown', (e) => {
   const tag = e.target?.tagName;
   if (tag === 'INPUT' || tag === 'TEXTAREA') {
@@ -2622,11 +2877,11 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'Enter' && (state === 'menu' || state === 'result') && !activeDrawer) launchFromMenu();
 });
 window.addEventListener('keyup', (e) => keys.delete(e.code));
-window.addEventListener('blur', () => { keys.clear(); touch.clear(); if (state === 'playing') pause(); });
+window.addEventListener('blur', () => { clearAllInputs(true); if (state === 'playing') pause(); });
+window.addEventListener('pagehide', () => { clearAllInputs(true); if (state === 'playing') pause(); });
 document.addEventListener('visibilitychange', () => {
+  clearAllInputs(true);
   if (document.hidden) {
-    keys.clear();
-    touch.clear();
     if (state === 'playing') {
       pause();
     } else {
@@ -2637,58 +2892,66 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 
-// 左下双大转向舵垫：支持单拇指直接左右滑动无缝切方向，同时兼容单键直接点按
+// 左下双大转向舵垫 + 右下多点触控按钮：统一按 pointerId 独立追踪与全局兜底清理，杜绝多指/失焦/旋转卡键
 const steerPad = $('steerPad');
-const leftSteerBtn = steerPad?.querySelector('[data-control="left"]');
-const rightSteerBtn = steerPad?.querySelector('[data-control="right"]');
 let activeSteerPointerId = null;
-function applySteerPadFromX(clientX) {
+
+function updateSteerPointer(pointerId, clientX) {
   if (!steerPad) return;
   const rect = steerPad.getBoundingClientRect();
-  const isLeft = clientX < rect.left + rect.width * 0.5;
-  touch.delete(isLeft ? 'right' : 'left');
-  touch.add(isLeft ? 'left' : 'right');
-  leftSteerBtn?.classList.toggle('pressed', isLeft);
-  rightSteerBtn?.classList.toggle('pressed', !isLeft);
+  const ctl = clientX < rect.left + rect.width * 0.5 ? 'left' : 'right';
+  activeTouchPointers.set(pointerId, { kind: 'steer', control: ctl, btn: steerPad });
+  syncTouchFromPointers();
 }
-function releaseSteerPad() {
-  activeSteerPointerId = null;
-  touch.delete('left');
-  touch.delete('right');
-  leftSteerBtn?.classList.remove('pressed');
-  rightSteerBtn?.classList.remove('pressed');
+
+function releaseTouchPointer(pointerId) {
+  if (!activeTouchPointers.has(pointerId)) return;
+  activeTouchPointers.delete(pointerId);
+  if (activeSteerPointerId === pointerId) activeSteerPointerId = null;
+  syncTouchFromPointers();
 }
+
+const touchOverlay = $('touch');
+if (touchOverlay) {
+  touchOverlay.addEventListener('contextmenu', (e) => e.preventDefault());
+}
+
 if (steerPad) {
   steerPad.addEventListener('pointerdown', (e) => {
     e.preventDefault();
     activeSteerPointerId = e.pointerId;
     try { steerPad.setPointerCapture(e.pointerId); } catch {}
-    applySteerPadFromX(e.clientX);
+    updateSteerPointer(e.pointerId, e.clientX);
   });
   steerPad.addEventListener('pointermove', (e) => {
-    if (activeSteerPointerId !== e.pointerId) return;
+    if (!activeTouchPointers.has(e.pointerId)) return;
+    const rec = activeTouchPointers.get(e.pointerId);
+    if (rec?.kind !== 'steer') return;
     e.preventDefault();
-    applySteerPadFromX(e.clientX);
+    updateSteerPointer(e.pointerId, e.clientX);
   });
-  steerPad.addEventListener('pointerup', (e) => {
-    if (activeSteerPointerId === e.pointerId || activeSteerPointerId === null) releaseSteerPad();
-  });
-  steerPad.addEventListener('pointercancel', releaseSteerPad);
-  steerPad.addEventListener('lostpointercapture', releaseSteerPad);
+  steerPad.addEventListener('pointerup', (e) => releaseTouchPointer(e.pointerId));
+  steerPad.addEventListener('pointercancel', (e) => releaseTouchPointer(e.pointerId));
+  steerPad.addEventListener('lostpointercapture', (e) => releaseTouchPointer(e.pointerId));
 }
 
 for (const btn of document.querySelectorAll('#touch .touch-right-wrap [data-control]')) {
   btn.addEventListener('pointerdown', (e) => {
     e.preventDefault();
     try { btn.setPointerCapture(e.pointerId); } catch {}
-    touch.add(btn.dataset.control);
-    btn.classList.add('pressed');
+    activeTouchPointers.set(e.pointerId, { kind: 'btn', control: btn.dataset.control, btn });
+    syncTouchFromPointers();
   });
-  const release = () => { touch.delete(btn.dataset.control); btn.classList.remove('pressed'); };
-  btn.addEventListener('pointerup', release);
-  btn.addEventListener('pointercancel', release);
-  btn.addEventListener('lostpointercapture', release);
+  const onRelease = (e) => releaseTouchPointer(e.pointerId);
+  btn.addEventListener('pointerup', onRelease);
+  btn.addEventListener('pointercancel', onRelease);
+  btn.addEventListener('lostpointercapture', onRelease);
 }
+
+// 全局指针兜底释放：防止手指在按钮外松开或跨全屏边界时丢失元素级 pointerup 导致卡键
+window.addEventListener('pointerup', (e) => releaseTouchPointer(e.pointerId), { capture: true, passive: true });
+window.addEventListener('pointercancel', (e) => releaseTouchPointer(e.pointerId), { capture: true, passive: true });
+window.addEventListener('touchcancel', () => clearAllInputs(true), { capture: true, passive: true });
 
 $('autoGasBtn')?.addEventListener('click', (e) => { e.preventDefault(); autoGasUserToggled = true; autoGas = !autoGas; syncTouchControls(); });
 $('lightBtn')?.addEventListener('click', (e) => { e.preventDefault(); toggleHeadlights(); });
@@ -2850,6 +3113,20 @@ $('bgmMenuToggle')?.addEventListener('click', toggleBgm);
 for (const btn of document.querySelectorAll('[data-quality]')) {
   btn.addEventListener('click', () => setQuality(btn.dataset.quality));
 }
+for (const btn of document.querySelectorAll('[data-res]')) {
+  btn.addEventListener('click', () => setResolutionPreset(btn.dataset.res));
+}
+$('menuFullscreenBtn')?.addEventListener('click', () => toggleFullscreen(isTouch()));
+$('fullscreenBtn')?.addEventListener('click', (e) => { e.preventDefault(); toggleFullscreen(isTouch()); });
+$('rotateFullscreenBtn')?.addEventListener('click', () => {
+  rotateHintDismissed = true;
+  syncOrientationUI();
+  toggleFullscreen(true);
+});
+$('dismissRotateBtn')?.addEventListener('click', () => {
+  rotateHintDismissed = true;
+  syncOrientationUI();
+});
 for (const btn of document.querySelectorAll('.car-chip')) {
   btn.addEventListener('click', () => switchCar(btn.dataset.car));
 }
@@ -3064,6 +3341,9 @@ $('rhythmToggle')?.addEventListener('click', () => {
 });
 
 document.querySelectorAll('[data-quality]').forEach((b) => b.classList.toggle('selected', b.dataset.quality === quality));
+syncResolutionUI();
+syncFullscreenUI();
+syncOrientationUI();
 syncPrefsUI();
 
 // 仅在开发模式或显式携带 ?debug=1 参数时暴露调试/自动化验收接口，防止线上普通玩家误触作弊接口
@@ -3146,6 +3426,20 @@ if (__DEBUG_ENABLED__) window.__AKINA__ = {
       aiSummary: aiRacers.map((a) => ({ id: a.id, name: a.name, recorded: !!a.recorded, boosting: !!a.boosting, boostEnergy: +(a.boostEnergy || 0).toFixed(2), s: Math.round(a.s), totalS: Math.round(a.totalS), gap: Math.round(a.totalS - totalS), speed: Math.round(a.speed), offset: Number(a.offset.toFixed(2)) })),
       fps,
       dpr: currentDpr,
+      resolutionPreset,
+      renderWidth: renderer.domElement.width,
+      renderHeight: renderer.domElement.height,
+      antialias: !!renderer.getContextAttributes?.()?.antialias,
+      isFullscreen: !!getFullscreenElement(),
+      isTouch: isTouch(),
+      isMobileLandscape: isMobileLandscape(),
+      isMobilePortrait: isMobilePortrait(),
+      activeInputs: {
+        keys: Array.from(keys),
+        touch: Array.from(touch),
+        pointerCount: activeTouchPointers.size,
+        pressedDomCount: document.querySelectorAll('#touch .pressed').length,
+      },
       drawCalls: renderer.info.render.calls,
       triangles: renderer.info.render.triangles,
       autoGas,
@@ -3153,6 +3447,14 @@ if (__DEBUG_ENABLED__) window.__AKINA__ = {
       wheelReport: playerCar.wheelReport,
       lastGhostCodeReady: !!lastGhostCode,
     };
+  },
+  setResolution(preset) {
+    setResolutionPreset(preset);
+    return { resolutionPreset, dpr: currentDpr, width: renderer.domElement.width, height: renderer.domElement.height };
+  },
+  clearAllInputs() {
+    clearAllInputs(true);
+    return { keys: keys.size, touch: touch.size, pointers: activeTouchPointers.size };
   },
   inspectAudio(carId = selectedCarId) {
     const spec = getCarSpec(carId);
