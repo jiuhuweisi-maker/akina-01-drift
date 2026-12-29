@@ -1,3 +1,5 @@
+import { assetUrl } from './assetUrl.js';
+
 /**
  * 柔和耐听的程序化 Web Audio 引擎（无刺耳高频啸叫）
  * - Tesla Model 3 (EV)：极轻柔低沉磁浮微嗡（68–185Hz 低通），以雨声、风噪与湿地胎噪为主
@@ -175,7 +177,7 @@ export class AudioEngine {
   ensureBgmElement() {
     if (this.bgmEl) return this.bgmEl;
     try {
-      const bgm = new Audio('/audio/bgm-tokyo-drift.mp3');
+      const bgm = new Audio(assetUrl('audio/bgm-tokyo-drift.mp3'));
       bgm.loop = true;
       bgm.preload = 'auto';
       bgm.crossOrigin = 'anonymous';

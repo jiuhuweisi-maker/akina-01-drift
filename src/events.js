@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { roadAt, roadPos, wrapS, signedTrackDelta, isInTunnel } from './world.js';
+import { assetUrl } from './assetUrl.js';
 
 /**
  * 跑图突发事件系统（秋名山暴雨落雷 + 赛博涩谷斑马线灭霸/凑企鹅过马路）
@@ -17,7 +18,7 @@ const PED_SPECS = {
   thanos: {
     id: 'thanos',
     name: '灭霸',
-    url: '/models/pedestrians/thanos/scene.gltf',
+    url: assetUrl('models/pedestrians/thanos/scene.gltf'),
     targetHeight: 2.65,
     walkSpeed: 3.3,
     badgeBg: '#2e0d42',
@@ -29,7 +30,7 @@ const PED_SPECS = {
   penguin: {
     id: 'penguin',
     name: '凑企鹅',
-    url: '/models/pedestrians/minato-penguin.glb',
+    url: assetUrl('models/pedestrians/minato-penguin.glb'),
     targetHeight: 2.15,
     walkSpeed: 4.1,
     badgeBg: '#0b2538',

@@ -1,5 +1,5 @@
 :root{
-  font-family:'Barlow Condensed','Noto Sans SC',sans-serif;
+  font-family:'DIN Alternate','Barlow Condensed','Arial Narrow','PingFang SC','Microsoft YaHei','Noto Sans SC',system-ui,-apple-system,sans-serif;
   color:#e8f0f2;
   background:#07111e;
   font-synthesis:none;
@@ -110,7 +110,8 @@ canvas{display:block}
 .copy-modal.is-open .copy-modal-card{transform:translateY(0) scale(1);opacity:1}
 .copy-modal-card b{font-size:16px;letter-spacing:.1em;color:#eef9ff}
 .copy-modal-card small{font-size:11px;color:#9fc0d2}
-.copy-modal-card input{width:100%;padding:8px 10px;background:#050f1a;border:1px solid #7ca8c066;border-radius:6px;color:#7ef4ff;font-family:monospace;font-size:12px}
+.copy-modal-card input,.copy-modal-card textarea{width:100%;padding:9px 10px;background:#050f1a;border:1px solid #7ca8c066;border-radius:6px;color:#7ef4ff;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px;resize:vertical;min-height:68px;max-height:200px;outline:none}
+.copy-modal-card textarea:focus{border-color:#68ecff;box-shadow:0 0 0 2px rgba(104,236,255,.18)}
 
 .beat-judge{position:fixed;top:36%;left:50%;transform:translate(-50%,-50%) scale(.75);z-index:35;font-size:38px;font-weight:900;letter-spacing:.16em;pointer-events:none;opacity:0;transition:opacity .12s,transform .18s var(--spring-jelly);text-shadow:0 0 24px currentColor,0 3px 16px #000c}
 .beat-judge.show{opacity:1;transform:translate(-50%,-50%) scale(1.06)}

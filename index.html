@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover"/><meta name="theme-color" content="#07101d"/><title>AKINA 01 // 雨夜漂移环线</title><link rel="preconnect" href="https://fonts.googleapis.com"/><link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@400;500;600;700;800;900&family=Noto+Sans+SC:wght@400;500;700;900&display=swap" rel="stylesheet"/></head><body>
+<html lang="zh-CN"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover"/><meta name="theme-color" content="#07101d"/><meta name="description" content="AKINA 01 — 雨夜漂移环线 3D 竞速网页游戏：秋名山与赛博涩谷双闭环赛道、6 车实车车库与改装、亲录车神 AI 与卡拍漂移。"/><link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2307111e'/%3E%3Cpath d='M32 10L54 32L32 54L10 32Z' fill='%23ff6b52'/%3E%3Cpath d='M32 21L43 32L32 43L21 32Z' fill='%2307111e'/%3E%3C/svg%3E"/><title>AKINA 01 // 雨夜漂移环线</title></head><body>
 <div id="game"></div>
 <div class="vignette"></div><div class="grain"></div><div id="speedLines" class="speed-lines"></div><div id="flashFx" class="flash-fx"></div>
 <div id="hud" class="hidden">
@@ -24,7 +24,7 @@
 </div>
 <div id="beatJudge" class="beat-judge"></div>
 <div class="toast" id="toast"></div>
-<div id="copyModal" class="copy-modal"><div class="copy-modal-card"><b>复制分享数据</b><small id="copyModalHint">当前为非 HTTPS 预览环境，可点击下方按钮或按 Ctrl+C 复制：</small><input id="copyModalInput" type="text" readonly/><div class="copy-modal-actions"><button id="copyModalSelectBtn" class="chip selected jelly-btn" type="button">一键复制 / 全选</button><button id="copyModalClose" class="chip jelly-btn" type="button">关闭</button></div></div></div>
+<div id="copyModal" class="copy-modal"><div class="copy-modal-card"><b id="copyModalTitle">复制分享数据</b><small id="copyModalHint">当前为非 HTTPS 预览环境，可点击下方按钮或按 Ctrl+C 复制：</small><textarea id="copyModalInput" rows="3" spellcheck="false" autocomplete="off"></textarea><div class="copy-modal-actions"><button id="copyModalSelectBtn" class="chip selected jelly-btn" type="button">一键复制 / 全选</button><button id="copyModalConfirmBtn" class="chip selected hidden jelly-btn" type="button">确认导入</button><button id="copyModalClose" class="chip jelly-btn" type="button">关闭</button></div></div></div>
 <div id="touch" class="hidden">
   <div class="touch-left" id="steerPad">
     <button data-control="left" class="steer-btn" aria-label="左转">‹</button>

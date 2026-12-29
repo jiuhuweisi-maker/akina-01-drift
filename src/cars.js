@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { assetUrl } from './assetUrl.js';
 
 export const CARS = [
   {
@@ -7,7 +8,7 @@ export const CARS = [
     name: 'Toyota AE86 Trueno',
     shortName: 'AE86',
     tag: '轻巧易甩尾 · 秋名山传说',
-    url: '/models/ae86.glb',
+    url: assetUrl('models/ae86.glb'),
     targetLength: 4.35,
     yawOffset: Math.PI,
     isEv: false,
@@ -47,7 +48,7 @@ export const CARS = [
     name: 'Mazda RE-Amemiya RX-7',
     shortName: 'RX-7',
     tag: '高转敏捷 · 暴走转子',
-    url: '/models/rx7.glb',
+    url: assetUrl('models/rx7.glb'),
     targetLength: 4.42,
     yawOffset: Math.PI,
     isEv: false,
@@ -87,7 +88,7 @@ export const CARS = [
     name: '2027 Nissan Z',
     shortName: 'NISSAN Z',
     tag: '均衡爆发 · 双涡轮 V6',
-    url: '/models/nissan-z.glb',
+    url: assetUrl('models/nissan-z.glb'),
     targetLength: 4.48,
     yawOffset: Math.PI,
     isEv: false,
@@ -127,7 +128,7 @@ export const CARS = [
     name: 'Tesla Model 3',
     shortName: 'MODEL 3',
     tag: '电驱瞬扭 · 静谧低沉微嗡',
-    url: '/models/model3.glb',
+    url: assetUrl('models/model3.glb'),
     targetLength: 4.72,
     yawOffset: 0,
     isEv: true,
@@ -167,7 +168,7 @@ export const CARS = [
     name: 'Maybach 57s Brabus',
     shortName: 'MAYBACH',
     tag: '沉稳巡航 · 厚重 V12',
-    url: '/models/maybach.glb',
+    url: assetUrl('models/maybach.glb'),
     targetLength: 5.2,
     yawOffset: -Math.PI / 2,
     isEv: false,
@@ -207,7 +208,7 @@ export const CARS = [
     name: '2017 C63 AMG DTM',
     shortName: 'C63 DTM',
     tag: '赛用下压力 · 犀利切弯',
-    url: '/models/c63-dtm.glb',
+    url: assetUrl('models/c63-dtm.glb'),
     targetLength: 4.82,
     yawOffset: Math.PI,
     isEv: false,

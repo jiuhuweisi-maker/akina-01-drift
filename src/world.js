@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { assetUrl } from './assetUrl.js';
 import {
   getCompiledTrack,
   sampleTrackAt,
@@ -219,9 +220,9 @@ function makeInstanced(parent, geo, mat, matrices, colors = null) {
 
 function createAsphaltMaterial(renderer, isShibuya) {
   const maxAniso = renderer ? Math.min(4, renderer.capabilities.getMaxAnisotropy()) : 1;
-  const diff = loadCachedTex('/textures/asphalt_diff.jpg', { isColor: true, repeatX: 2, repeatY: 1, maxAniso });
-  const rough = loadCachedTex('/textures/asphalt_rough.jpg', { isColor: false, repeatX: 2, repeatY: 1, maxAniso });
-  const nor = loadCachedTex('/textures/asphalt_nor.jpg', { isColor: false, repeatX: 2, repeatY: 1, maxAniso });
+  const diff = loadCachedTex(assetUrl('textures/asphalt_diff.jpg'), { isColor: true, repeatX: 2, repeatY: 1, maxAniso });
+  const rough = loadCachedTex(assetUrl('textures/asphalt_rough.jpg'), { isColor: false, repeatX: 2, repeatY: 1, maxAniso });
+  const nor = loadCachedTex(assetUrl('textures/asphalt_nor.jpg'), { isColor: false, repeatX: 2, repeatY: 1, maxAniso });
 
   const uniforms = {
     uTime: { value: 0 },
@@ -287,9 +288,9 @@ function createConcreteMaterial(renderer, tint = 0x76828e) {
   const maxAniso = renderer ? Math.min(4, renderer.capabilities.getMaxAnisotropy()) : 1;
   return new THREE.MeshStandardMaterial({
     color: tint,
-    map: loadCachedTex('/textures/concrete_diff.jpg', { isColor: true, repeatX: 2, repeatY: 1, maxAniso }),
-    roughnessMap: loadCachedTex('/textures/concrete_rough.jpg', { isColor: false, repeatX: 2, repeatY: 1, maxAniso }),
-    normalMap: loadCachedTex('/textures/concrete_nor.jpg', { isColor: false, repeatX: 2, repeatY: 1, maxAniso }),
+    map: loadCachedTex(assetUrl('textures/concrete_diff.jpg'), { isColor: true, repeatX: 2, repeatY: 1, maxAniso }),
+    roughnessMap: loadCachedTex(assetUrl('textures/concrete_rough.jpg'), { isColor: false, repeatX: 2, repeatY: 1, maxAniso }),
+    normalMap: loadCachedTex(assetUrl('textures/concrete_nor.jpg'), { isColor: false, repeatX: 2, repeatY: 1, maxAniso }),
     normalScale: new THREE.Vector2(0.7, 0.7),
     roughness: 0.85,
     metalness: 0.08,
@@ -1720,9 +1721,28 @@ export function createWorld(scene, renderer, mapId = activeMapId, quality = 'hig
       }
     },
     dispose() {
+      const sharedTexSet = new Set(loadedTexCache.values());
+      const disposedMats = new Set();
+      const disposedTex = new Set();
+      const texKeys = ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'alphaMap'];
       worldGroup.traverse((obj) => {
         if (obj.geometry && typeof obj.geometry.dispose === 'function') {
           obj.geometry.dispose();
+        }
+        if (obj.material) {
+          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+          for (const m of mats) {
+            if (!m || disposedMats.has(m)) continue;
+            disposedMats.add(m);
+            for (const k of texKeys) {
+              const t = m[k];
+              if (t && !sharedTexSet.has(t) && !disposedTex.has(t) && typeof t.dispose === 'function') {
+                disposedTex.add(t);
+                t.dispose();
+              }
+            }
+            if (typeof m.dispose === 'function') m.dispose();
+          }
         }
       });
       scene.remove(worldGroup);

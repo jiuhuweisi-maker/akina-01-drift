@@ -73,6 +73,19 @@ renderer.setPixelRatio(currentDpr);
 renderer.setSize(innerWidth, innerHeight);
 $('game').appendChild(renderer.domElement);
 
+renderer.domElement.addEventListener('webglcontextlost', (e) => {
+  e.preventDefault();
+  keys.clear();
+  touch.clear();
+  if (state === 'playing') pause();
+  notify('图形上下文暂时回收，正在自动恢复...', true);
+});
+renderer.domElement.addEventListener('webglcontextrestored', () => {
+  resize();
+  eventManager?.warmUp?.(renderer, camera);
+  notify('图形渲染已恢复', true);
+});
+
 // 全局状态
 let selectedMapId = 'akina';
 let selectedCarId = 'ae86';
@@ -123,12 +136,24 @@ let lastGhostCode = '';
 let currentLapFrames = [];
 let bestLapFrames = [];
 let ghostRecTimer = 0;
-if (activeGhost && MAPS[activeGhost.map]) {
-  selectedMapId = activeGhost.map;
-  setActiveMap(selectedMapId);
-  world.dispose();
-  world = createWorld(scene, renderer, selectedMapId, quality);
-}
+try {
+  const urlParams = new URLSearchParams(location.search);
+  const urlMap = activeGhost?.map || urlParams.get('map');
+  const urlCar = activeGhost?.car || urlParams.get('car');
+  if (urlMap && MAPS[urlMap]) {
+    selectedMapId = urlMap;
+    setActiveMap(selectedMapId);
+    world.dispose();
+    world = createWorld(scene, renderer, selectedMapId, quality);
+  }
+  if (urlCar && CARS.some((c) => c.id === urlCar)) {
+    selectedCarId = urlCar;
+  }
+} catch {}
+
+// 同步 URL 传入的地图与车型初始芯片高亮
+document.querySelectorAll('[data-map]').forEach((b) => b.classList.toggle('selected', b.dataset.map === selectedMapId));
+document.querySelectorAll('.car-chip').forEach((b) => b.classList.toggle('selected', b.dataset.car === selectedCarId));
 
 // 玩家车装配
 const playerCar = createCarRig(scene, { isAi: false });
@@ -2569,6 +2594,13 @@ function resize() {
 
 window.addEventListener('resize', resize);
 window.addEventListener('keydown', (e) => {
+  const tag = e.target?.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA') {
+    if (e.code === 'Escape' && $('copyModal')?.classList.contains('is-open')) {
+      setOverlayOpen($('copyModal'), false);
+    }
+    return;
+  }
   if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'F3'].includes(e.code)) e.preventDefault();
   if (e.code === 'F3') { perfHudVisible = !perfHudVisible; $('perfHud')?.classList.toggle('hidden', !perfHudVisible); return; }
   if (e.code === 'KeyC') { cycleCamera(); return; }
@@ -2591,6 +2623,19 @@ window.addEventListener('keydown', (e) => {
 });
 window.addEventListener('keyup', (e) => keys.delete(e.code));
 window.addEventListener('blur', () => { keys.clear(); touch.clear(); if (state === 'playing') pause(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    keys.clear();
+    touch.clear();
+    if (state === 'playing') {
+      pause();
+    } else {
+      audio.suspend();
+    }
+  } else if (state !== 'paused' && audio.bgmEnabled && !audio.muted) {
+    audio.resume();
+  }
+});
 
 // 左下双大转向舵垫：支持单拇指直接左右滑动无缝切方向，同时兼容单键直接点按
 const steerPad = $('steerPad');
@@ -2747,11 +2792,17 @@ $('exportAiBtn')?.addEventListener('click', () => {
   openCopyFallbackModal(json, '复制当前地图亲录 AI 数据（JSON，可发给朋友导入）：');
 });
 $('importAiBtn')?.addEventListener('click', () => {
-  const raw = window.prompt('粘贴亲录 AI 数据 JSON：', '');
-  if (!raw) return;
-  const n = importRecordedAiJson(selectedMapId, raw);
-  syncRecordedAiUI();
-  notify(n > 0 ? `已导入 ${n} 条亲录 AI 对手数据` : '导入失败：JSON 格式无效', true);
+  openInputModal({
+    title: '导入亲录 AI 数据',
+    hint: '粘贴此前导出的亲录 AI JSON 字符串，点击确认导入当前地图：',
+    placeholder: '[{"id":"rec_...","frames":[...]}]',
+    onConfirm(raw) {
+      const n = importRecordedAiJson(selectedMapId, raw);
+      syncRecordedAiUI();
+      notify(n > 0 ? `已导入 ${n} 条亲录 AI 对手数据` : '导入失败：JSON 格式无效', true);
+      return n > 0;
+    },
+  });
 });
 $('clearAiBtn')?.addEventListener('click', () => {
   clearRecordedAi(selectedMapId);
@@ -2819,16 +2870,43 @@ $('motionToggle')?.addEventListener('click', () => {
   triggerJelly($('motionToggle'));
 });
 
-/** 三级降级安全复制（兼容 HTTP / 局域网非安全上下文，100% 带弹窗兜底） */
-function openCopyFallbackModal(text, hint) {
+/** 通用果冻弹窗：既用于非 HTTPS 复制/导出兜底，也用于导入亲录 JSON 与 Ghost 挑战码（彻底取代 window.prompt） */
+let copyModalConfirmHandler = null;
+function openCopyFallbackModal(text, hint, title = '复制分享数据') {
+  copyModalConfirmHandler = null;
   const modal = $('copyModal');
   const inp = $('copyModalInput');
   const h = $('copyModalHint');
+  const t = $('copyModalTitle');
+  if (t) t.textContent = title;
   if (h && hint) h.textContent = hint;
+  $('copyModalSelectBtn')?.classList.remove('hidden');
+  $('copyModalConfirmBtn')?.classList.add('hidden');
   if (modal && inp) {
+    inp.readOnly = true;
+    inp.placeholder = '';
     inp.value = text;
     setOverlayOpen(modal, true);
     requestAnimationFrame(() => { inp.focus(); inp.select(); });
+  }
+}
+
+function openInputModal({ title, hint, placeholder = '', onConfirm }) {
+  copyModalConfirmHandler = onConfirm || null;
+  const modal = $('copyModal');
+  const inp = $('copyModalInput');
+  const h = $('copyModalHint');
+  const t = $('copyModalTitle');
+  if (t) t.textContent = title || '导入数据';
+  if (h) h.textContent = hint || '';
+  $('copyModalSelectBtn')?.classList.add('hidden');
+  $('copyModalConfirmBtn')?.classList.remove('hidden');
+  if (modal && inp) {
+    inp.readOnly = false;
+    inp.placeholder = placeholder;
+    inp.value = '';
+    setOverlayOpen(modal, true);
+    requestAnimationFrame(() => inp.focus());
   }
 }
 
@@ -2862,7 +2940,23 @@ async function copyTextSafe(text) {
   return execOk ? 'execCommand+modal' : 'manual';
 }
 
-$('copyModalClose')?.addEventListener('click', () => setOverlayOpen($('copyModal'), false));
+$('copyModalClose')?.addEventListener('click', () => {
+  copyModalConfirmHandler = null;
+  setOverlayOpen($('copyModal'), false);
+});
+$('copyModalConfirmBtn')?.addEventListener('click', () => {
+  const inp = $('copyModalInput');
+  const val = inp?.value?.trim() || '';
+  if (!val) {
+    notify('请先粘贴内容再确认导入', true);
+    return;
+  }
+  const ok = copyModalConfirmHandler ? copyModalConfirmHandler(val) : true;
+  if (ok !== false) {
+    copyModalConfirmHandler = null;
+    setOverlayOpen($('copyModal'), false);
+  }
+});
 $('copyModalSelectBtn')?.addEventListener('click', () => {
   const inp = $('copyModalInput');
   if (!inp) return;
@@ -2897,18 +2991,27 @@ $('copyGhostBtn')?.addEventListener('click', async () => {
   else notify('已打开 Ghost 分享链接弹窗', true);
 });
 $('importGhostBtn')?.addEventListener('click', () => {
-  const input = window.prompt('粘贴 Ghost 分享链接或挑战码：', '');
-  if (!input) return;
-  const g = decodeGhost(input);
-  if (!g) { notify('无效的 Ghost 挑战码', true); return; }
-  activeGhost = g;
-  if (MAPS[g.map] && g.map !== selectedMapId) {
-    selectedMapId = g.map;
-    document.querySelectorAll('[data-map]').forEach((b) => b.classList.toggle('selected', b.dataset.map === selectedMapId));
-    rebuildWorld();
-  }
-  syncGhostUI();
-  notify(`已载入残影 (${g.car.toUpperCase()})`, true);
+  openInputModal({
+    title: '导入 Ghost 残影挑战码',
+    hint: '粘贴好友发来的 Ghost 分享链接或挑战码，载入全息幽灵车同场对决：',
+    placeholder: 'https://.../?ghost=... 或纯挑战码',
+    onConfirm(input) {
+      const g = decodeGhost(input);
+      if (!g) {
+        notify('无效的 Ghost 挑战码', true);
+        return false;
+      }
+      activeGhost = g;
+      if (MAPS[g.map] && g.map !== selectedMapId) {
+        selectedMapId = g.map;
+        document.querySelectorAll('[data-map]').forEach((b) => b.classList.toggle('selected', b.dataset.map === selectedMapId));
+        rebuildWorld();
+      }
+      syncGhostUI();
+      notify(`已载入残影 (${g.car.toUpperCase()})`, true);
+      return true;
+    },
+  });
 });
 $('clearGhostBtn')?.addEventListener('click', () => {
   activeGhost = null;
@@ -2963,7 +3066,9 @@ $('rhythmToggle')?.addEventListener('click', () => {
 document.querySelectorAll('[data-quality]').forEach((b) => b.classList.toggle('selected', b.dataset.quality === quality));
 syncPrefsUI();
 
-window.__AKINA__ = {
+// 仅在开发模式或显式携带 ?debug=1 参数时暴露调试/自动化验收接口，防止线上普通玩家误触作弊接口
+const __DEBUG_ENABLED__ = import.meta.env.DEV || /(?:^|[?&])debug=1(?:&|$)/.test(location.search);
+if (__DEBUG_ENABLED__) window.__AKINA__ = {
   get state() {
     return {
       map: selectedMapId,

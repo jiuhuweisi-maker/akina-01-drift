@@ -345,3 +345,32 @@ npm run preview
 | 移动端 390×844 极简主界面（上半屏整车无遮挡 + 零溢出） | `docs/screenshots/ui_ace_upgrade/mobile_menu_clean.png` |
 | 移动端 390×844 设置中心 Bottom Sheet 抽屉 | `docs/screenshots/ui_ace_upgrade/mobile_settings_drawer.png` |
 | 移动端 390×844 亲录 AI 管理 Bottom Sheet 抽屉 | `docs/screenshots/ui_ace_upgrade/mobile_recorder_drawer.png` |
+
+
+---
+
+## Round 7：上线前全量排雷修复 + 通用网站发布包 + 抖音小站首次摸底
+
+### 一、上线级 Bug 与隐患全量修复（9 项）
+1. **子路径静态托管零 404（`vite.config.js`, `src/assetUrl.js`, `src/cars.js`, `src/world.js`, `src/events.js`, `src/audio.js`）**：配置 `base: './'`，将 15 处硬编码根路径 `/models/`、`/textures/`、`/audio/` 统一改由 `assetUrl()` 基于 `import.meta.env.BASE_URL` 解析，兼容根域名与任意子路径部署（如 GitHub Pages `/akina-01-drift/`）。
+2. **移除国内易阻塞的 Google Fonts 外链 & 补齐内联 SVG Favicon（`index.html`, `src/style.css`）**：零外链离线秒开，彻底消灭 `/favicon.ico` 404。
+3. **补全后台切换暂停 BGM 机制（`src/main.js`）**：接入 `document.addEventListener('visibilitychange')`，切标签页或手机锁屏自动静音暂停，回前台主菜单/结算自动恢复播放。
+4. **WebGL 上下文丢失保护（`src/main.js`）**：监听 `webglcontextlost` / `webglcontextrestored`，防长时游玩或移动切回黑屏。
+5. **修复切地图 GPU 纹理/材质内存泄漏（`src/world.js`）**：`world.dispose()` 改为同时释放当前地图局部创建的材质与程序化 `CanvasTexture`（跳过全局共享路面/墙面缓存贴图）。
+6. **修复分享链接参数未同步菜单（`src/main.js`）**：打开 `?ghost=...&map=...&car=...` 时自动同步地图芯片、车辆芯片与对应实车加载。
+7. **替换移动端易失效的 `window.prompt()` + 屏蔽输入框快捷键冲突（`index.html`, `src/style.css`, `src/main.js`）**：将 `#copyModal` 升级为复制/导入双模式果冻弹窗，支持多行粘贴亲录 JSON 与 Ghost 挑战码，并在输入框聚焦时屏蔽游戏快捷键。
+8. **生产调试接口门控（`src/main.js`）**：`window.__AKINA__` 改为仅在 `import.meta.env.DEV` 或 URL 显式携带 `?debug=1` 时挂载。
+9. **新增 GitHub Pages 自动部署工作流 & 清理 `.gitignore`（`.github/workflows/deploy-pages.yml`, `.gitignore`）**：合并推送至 `main` 即可一键触发 GitHub Pages 自动构建发布，同时忽略 `release/` 与未纳入版本的根目录 `Tokyo Drift.mp3`。
+
+### 二、通用网站上线包与实机验收（已实测通过）
+- **生产构建**：`npm.cmd run build`（18 modules，耗时 `1.44s`，0 报错）。
+- **子路径模拟托管验收**（`http://127.0.0.1:4176/akina-01-drift/`）：
+  - 裸 URL 访问：`hasDebugHook = false`、`externalFonts = 0`；
+  - 分享参数 `?map=shibuya&car=rx7&debug=1`：地图、车型、4 轮与 BGM（`readyState = 4`）自动同步；
+  - 连续切换 6 台车 + 3 次往返切地图 + 双模式导入弹窗 + 落雷与涩谷灭霸懒加载：**33 / 33 静态请求全部 200/206 OK（0 个 404），0 控制台报错，158 FPS**。
+- **可直接上线网站压缩包**：`release/akina-01-drift-web.zip`（由 `dist/` 打包生成，根目录即 `index.html`，解压即可部署至任意静态主机/CDN/Pages）。
+
+### 三、抖音小站首次摸底记录（只读副本检查，未改动主工程）
+- CLI 登录与使用资格已核验通过（`douyin-interact-bridge-cli 1.3.1`，`access_granted: true`）。
+- 准入结果：原版具备完整移动端触控，核心渲染为原生 Three.js，**放行 · Three.js 转换路线**；原版 `dist/` 总计 `39.8 MB`（< 50 MiB 硬限）。
+- 首次 `check --json` 识别的 5 项必改项：锁定本地 `three@0.160.1`、`GLTFLoader`/`BufferGeometryUtils` 切 r160、Web Audio 实时合成离线渲染为 44.1 kHz MP3 + 播放器池（清零 `common.runtime-audio`）、拆出 `scenes/feed.js` 与 `scenes/detail.js` 接入 `dy` 首屏就绪/安全区/生命周期/云存档、可见 HTML UI 迁至离屏 Canvas + `OrthographicCamera` 叠层并移除文本输入。待用户确认转换后于独立目录实施。
