@@ -741,12 +741,26 @@ function clearAllInputs(resetSteer = false) {
   document.querySelectorAll('#touch .pressed').forEach((el) => el.classList.remove('pressed'));
 }
 
+const isEmbeddedInParent = (() => {
+  try { return window.parent && window.parent !== window; } catch { return false; }
+})();
+let parentImmersiveFs = false;
+
 function getFullscreenElement() {
-  return document.fullscreenElement || document.webkitFullscreenElement || null;
+  return (
+    document.fullscreenElement ||
+    document.webkitFullscreenElement ||
+    document.webkitCurrentFullScreenElement ||
+    null
+  );
+}
+
+function isFullscreenActive() {
+  return parentImmersiveFs || !!getFullscreenElement();
 }
 
 function syncFullscreenUI() {
-  const isFs = !!getFullscreenElement();
+  const isFs = isFullscreenActive();
   const menuLbl = $('menuFullscreenLabel');
   if (menuLbl) menuLbl.textContent = isFs ? '✕ 退出全屏' : '⛶ 全屏';
   const hudBtn = $('fullscreenBtn');
@@ -755,6 +769,14 @@ function syncFullscreenUI() {
     hudBtn.title = isFs ? '退出网页全屏' : '进入网页全屏';
   }
 }
+
+window.addEventListener('message', (e) => {
+  if (!e?.data || e.data.type !== 'nr:fullscreen-state') return;
+  parentImmersiveFs = Boolean(e.data.active);
+  syncFullscreenUI();
+  syncOrientationUI();
+  setTimeout(resize, 60);
+});
 
 async function tryLockLandscape() {
   if (!isTouch()) return false;
@@ -769,13 +791,17 @@ async function tryLockLandscape() {
 
 async function toggleFullscreen(wantLandscape = false) {
   clearAllInputs(true);
-  const isFs = !!getFullscreenElement();
   const root = document.documentElement;
-  if (isFs) {
-    try {
-      if (document.exitFullscreen) await document.exitFullscreen();
-      else if (document.webkitExitFullscreen) await document.webkitExitFullscreen();
-    } catch {}
+  if (isFullscreenActive()) {
+    if (getFullscreenElement()) {
+      try {
+        if (document.exitFullscreen) await document.exitFullscreen();
+        else if (document.webkitExitFullscreen) await document.webkitExitFullscreen();
+      } catch {}
+    }
+    if (parentImmersiveFs && isEmbeddedInParent) {
+      try { window.parent.postMessage({ type: 'nr:exit-immersive' }, '*'); } catch {}
+    }
     try { screen.orientation?.unlock?.(); } catch {}
     syncFullscreenUI();
     notify('已退出网页全屏', true);
@@ -783,11 +809,15 @@ async function toggleFullscreen(wantLandscape = false) {
   }
   let entered = false;
   try {
-    if (root.requestFullscreen) {
-      await root.requestFullscreen({ navigationUI: 'hide' });
+    if (typeof root.requestFullscreen === 'function') {
+      try {
+        await root.requestFullscreen({ navigationUI: 'hide' });
+      } catch {
+        await root.requestFullscreen();
+      }
       entered = true;
-    } else if (root.webkitRequestFullscreen) {
-      await root.webkitRequestFullscreen();
+    } else if (typeof root.webkitRequestFullscreen === 'function') {
+      root.webkitRequestFullscreen();
       entered = true;
     }
   } catch {}
@@ -799,8 +829,13 @@ async function toggleFullscreen(wantLandscape = false) {
     syncFullscreenUI();
     syncOrientationUI();
     notify('已进入网页全屏', true);
+  } else if (isEmbeddedInParent) {
+    // 兼容 iPhone Safari / Edge 等禁用原生 Fullscreen API 的浏览器：通知站内壳切入页内全屏铺满
+    try { window.parent.postMessage({ type: 'nr:enter-immersive' }, '*'); } catch {}
+    rotateHintDismissed = true;
+    syncOrientationUI();
+    notify('已切入页内全屏 · 横持手机或点右上「横屏」畅玩', true);
   } else {
-    // 兼容 iOS Safari 等不支持标准 Fullscreen API 的手机浏览器
     window.scrollTo(0, 1);
     if (wantLandscape) await tryLockLandscape();
     notify('当前浏览器限制网页全屏，请横持手机或添加到主屏幕畅玩', true);
